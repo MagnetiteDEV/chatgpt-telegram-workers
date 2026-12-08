@@ -114,13 +114,15 @@ export async function requestCompletionsFromLLM(
         if (!text.trim()) throw new Error('Empty response');
     } catch (e) {
         if (streamed) throw e;
-        const order = ['coarena', 'zai', 'gemini', 'nim', 'openrouter', 'workers-ai'];
+        // ترتیب بر اساس اندازه‌گیری زنده 2026-12-08: Luna اول (پیش‌فرض کاربر)، بعد سریع‌ترین‌ها؛ Z.AI اشباع و OpenRouter کند آخرند
+        const order = ['coarena', 'nim', 'gemini', 'zai', 'openrouter', 'workers-ai'];
         const seen = new Set<string>([agent.name]);
-        const fallbacks = buildChatAgents(config)
+        const fbTimeout = Math.min(config.settings.chatCompleteApiTimeout > 0 ? config.settings.chatCompleteApiTimeout : 25, 25);
+        const fallbacks = buildChatAgents({ ...config, settings: { ...config.settings, chatCompleteApiTimeout: fbTimeout } })
             .filter(a => !seen.has(a.name) && seen.add(a.name))
             .sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
         let lastError: unknown = e;
-        const deadline = Date.now() + 100_000;
+        const deadline = Date.now() + 75_000;
         for (const fb of fallbacks) {
             if (Date.now() > deadline) break;
             try {

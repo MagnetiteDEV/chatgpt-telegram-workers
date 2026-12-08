@@ -1,7 +1,7 @@
 import type { StreamHandler } from './types';
 
 /** 每累计这么多字符推送一次,避免过于频繁的 Telegram 编辑 */
-const UPDATE_STEP = 30;
+const UPDATE_STEP = 15;
 
 /**
  * 消费文本增量流,返回完整文本。onStream 收到的是"当前累计文本 + 省略号",

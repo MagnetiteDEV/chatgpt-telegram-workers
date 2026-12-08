@@ -1929,7 +1929,7 @@ function createClient(protocol, config = {}) {
 }
 
 // ../../lib/agent/dist/stream.js
-var UPDATE_STEP = 30;
+var UPDATE_STEP = 15;
 async function consumeTextStream(stream, onStream, minIntervalMs = 0) {
   let text = "";
   let emitted = 0;
@@ -2188,11 +2188,12 @@ async function requestCompletionsFromLLM(message, historyKey, config, agent, mod
     if (!text.trim()) throw new Error("Empty response");
   } catch (e) {
     if (streamed) throw e;
-    const order = ["coarena", "zai", "gemini", "nim", "openrouter", "workers-ai"];
+    const order = ["coarena", "nim", "gemini", "zai", "openrouter", "workers-ai"];
     const seen = new Set([agent.name]);
-    const fallbacks = buildChatAgents(config).filter((a) => !seen.has(a.name) && seen.add(a.name)).sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
+    const fbTimeout = Math.min(config.settings.chatCompleteApiTimeout > 0 ? config.settings.chatCompleteApiTimeout : 25, 25);
+    const fallbacks = buildChatAgents({ ...config, settings: { ...config.settings, chatCompleteApiTimeout: fbTimeout } }).filter((a) => !seen.has(a.name) && seen.add(a.name)).sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
     let lastError = e;
-    const deadline = Date.now() + 1e5;
+    const deadline = Date.now() + 75e3;
     for (const fb of fallbacks) {
       if (Date.now() > deadline) break;
       try {
