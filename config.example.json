@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "defaultChatProvider": "zai",
+  "defaultChatProvider": "coarena",
   "defaultImageProvider": null,
   "settings": {
     "language": "en",
@@ -17,7 +17,9 @@
     "telegramImageTransferMode": "base64",
     "modelListColumns": 2,
     "allowAllUsers": false,
-    "allowedUserIds": ["YOUR_TELEGRAM_USER_ID"],
+    "allowedUserIds": [
+      "YOUR_TELEGRAM_USER_ID"
+    ],
     "allowedGroupIds": [],
     "groupChatBotEnable": true,
     "groupChatBotShareMode": true,
@@ -27,7 +29,9 @@
     "historyImagePlaceholder": null,
     "showReplyButton": false,
     "extraMessageContext": false,
-    "extraMessageMediaCompatible": ["image"],
+    "extraMessageMediaCompatible": [
+      "image"
+    ],
     "hideCommandButtons": [],
     "safeMode": true,
     "debugMode": false,
@@ -35,31 +39,18 @@
   },
   "chatProviders": [
     {
-      "id": "zai",
+      "id": "coarena",
       "protocol": "chat-completions",
-      "label": "Z.AI (GLM)",
+      "label": "Coarena ($1/day free)",
       "enabled": true,
       "apiKey": "",
-      "baseUrl": "https://api.z.ai/api/paas/v4",
-      "model": "glm-4.7-flash",
-      "models": ["glm-4.7-flash", "glm-4.5-flash", "glm-4.6v-flash"],
-      "extraParams": { "thinking": { "type": "disabled" } },
-      "options": {}
-    },
-    {
-      "id": "nim",
-      "protocol": "chat-completions",
-      "label": "NVIDIA NIM",
-      "enabled": true,
-      "apiKey": "",
-      "baseUrl": "https://integrate.api.nvidia.com/v1",
-      "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "baseUrl": "https://coarena.ai/api/v1",
+      "model": "gpt-6-luna",
       "models": [
-        "nvidia/nemotron-3.5-lightning-30b-a3b",
-        "z-ai/glm-5.3-flash",
-        "minimaxai/minimax-m3.1-flash",
-        "google/gemma-3-12b-it",
-        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+        "gpt-6-luna",
+        "gemini-3-8-flash",
+        "deepseek-v4-1-flash-1017",
+        "ergo-1-0"
       ],
       "extraParams": {},
       "options": {}
@@ -72,43 +63,60 @@
       "apiKey": "",
       "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai/",
       "model": "gemini-3.5-flash-lite",
-      "models": ["gemini-3.5-flash-lite"],
+      "models": [
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite"
+      ],
       "extraParams": {},
       "options": {}
     },
     {
-      "id": "ovh",
+      "id": "zai",
       "protocol": "chat-completions",
-      "label": "OVHcloud",
-      "enabled": false,
-      "apiKey": "",
-      "baseUrl": "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
-      "model": "gpt-oss-120b",
-      "models": ["gpt-oss-120b"],
-      "extraParams": {},
-      "options": {}
-    },
-    {
-      "id": "llm7",
-      "protocol": "chat-completions",
-      "label": "LLM7.io",
-      "enabled": false,
-      "apiKey": "",
-      "baseUrl": "https://api.llm7.io/v1",
-      "model": "glm-5.3-flash",
-      "models": ["glm-5.3-flash", "Qwen3.8-Flash"],
-      "extraParams": {},
-      "options": {}
-    },
-    {
-      "id": "workers-ai",
-      "protocol": "workers",
-      "label": "Cloudflare Workers AI",
+      "label": "Z.AI",
       "enabled": true,
       "apiKey": "",
-      "baseUrl": "",
-      "model": "@cf/zai-org/glm-4.7-flash",
-      "models": ["@cf/zai-org/glm-4.7-flash"],
+      "baseUrl": "https://api.z.ai/api/paas/v4",
+      "model": "glm-4.7-flash",
+      "models": [
+        "glm-4.7-flash"
+      ],
+      "extraParams": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "options": {}
+    },
+    {
+      "id": "nim",
+      "protocol": "chat-completions",
+      "label": "NVIDIA NIM",
+      "enabled": true,
+      "apiKey": "",
+      "baseUrl": "https://integrate.api.nvidia.com/v1",
+      "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "models": [
+        "nvidia/nemotron-3.5-lightning-30b-a3b"
+      ],
+      "extraParams": {},
+      "options": {}
+    },
+    {
+      "id": "openrouter",
+      "protocol": "chat-completions",
+      "label": "OpenRouter",
+      "enabled": true,
+      "apiKey": "",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "model": "stealth/tinsel-alpha",
+      "models": [
+        "stealth/tinsel-alpha",
+        "google/gemma-4-31b-it:free",
+        "nvidia/nemotron-3.5-lightning:free"
+      ],
       "extraParams": {},
       "options": {}
     }

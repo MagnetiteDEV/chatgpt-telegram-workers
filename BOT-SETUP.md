@@ -27,3 +27,25 @@ Known limits:
 - No web search: answers are limited to each model's training cutoff.
 - API keys live in the KV config as plain text (upstream design); keep the
   Cloudflare account and admin password private.
+
+## Update 2026-12-08 (later)
+
+- Providers now, in order: Coarena (default, GPT-6 Luna; free quota on this
+  account checked live: $1/day, 10 req/min; free models Luna, Gemini 3.8 Flash,
+  DeepSeek V4.1 Flash, Ergo), Gemini (3.8/3.6/3.5 Flash + 3.5 Flash-Lite),
+  Z.AI GLM-4.7-Flash, NVIDIA NIM, OpenRouter (incl. stealth/tinsel-alpha),
+  Workers AI. SambaNova, OVH and LLM7 removed.
+- Plugins: /weather /rate /dns /dict /pollinations /news /owm /arz /gold
+  /sher /crypto /wiki /qr /search. /arz and /gold use HosseinOdd/Navasan-API
+  JSON (Iran free-market rates); /search uses keyless FreeSerp.
+- Group wake-word: `packages/lib/core/src/bot/handler/group.ts` now treats a
+  group message containing «گودی» or "Goodi" as a mention. Requires BotFather
+  Privacy Mode disabled and the bot re-added to the group.
+- Persistent reply keyboard with plugin buttons was sent to the private chat.
+- Persona (systemInitMessage) is set in KV config, not in code; see
+  config.example.json for the shape (keys blanked).
+- `gratisbot/` contains the dormant GratisBot Worker source that ran earlier
+  the same day (fallback chain, button panel, embedded admin page).
+- Note: OpenRouter stealth/tinsel-alpha errors inside the bot
+  ("Provider returned error") despite working via direct API; Coarena/Luna is
+  the working default.
