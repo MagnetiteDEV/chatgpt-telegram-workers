@@ -8,6 +8,7 @@ import { createTelegramBotAPI, MessageSender } from '@chatgpt-telegram-workers/t
 import { isGroupChat, TELEGRAM_AUTH_CHECKER } from '../auth';
 import { chatWithMessage } from '../chat';
 import { agentSummary, currentProvider, providerKeyboard, providerPage } from '../handler/handlers';
+import { PLUGIN_KEYBOARD } from './intent';
 import { MENU_COMMANDS } from './menu-commands';
 
 /** 把文本中的 HTML 特殊字符转义,避免插入 <pre> 时破坏标记 */
@@ -83,6 +84,14 @@ export class HelpCommandHandler implements CommandHandler {
                 helpMsg += `${plugin.command}：${plugin.description}\n`;
             }
         }
+        helpMsg += '\nبدون فرمان هم می‌شه گفت: «قیمت ارز»، «قیمت طلا چنده»، «هوای رم چطوره»، «خبر چیه»، «یه شعر بگو» — یا از دکمه‌های پایین استفاده کن.';
+        if (!isGroupChat(message.chat.type)) {
+            return sender.sendRawMessage({
+                chat_id: message.chat.id,
+                text: helpMsg,
+                reply_markup: PLUGIN_KEYBOARD,
+            });
+        }
         return sender.sendPlainText(helpMsg);
     };
 }
@@ -100,13 +109,11 @@ class BaseNewCommandHandler {
             chat_id: message.chat.id,
             text,
         };
-        if (ENV.CONFIG.settings.showReplyButton && !isGroupChat(message.chat.type)) {
-            params.reply_markup = {
-                keyboard: [[{ text: '/new' }, { text: '/redo' }]],
-                selective: true,
-                resize_keyboard: true,
-                one_time_keyboard: false,
-            };
+        if (!isGroupChat(message.chat.type)) {
+            // Private chat: persistent plugin button keyboard (taps are
+            // routed by routePluginIntent). Previously /start and /new
+            // removed the keyboard, so the buttons kept disappearing.
+            params.reply_markup = PLUGIN_KEYBOARD;
         } else {
             params.reply_markup = {
                 remove_keyboard: true,

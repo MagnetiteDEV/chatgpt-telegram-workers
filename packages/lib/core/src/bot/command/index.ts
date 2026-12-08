@@ -8,6 +8,7 @@ import { MessageSender } from '@chatgpt-telegram-workers/telegram';
 import { isGroupChat } from '../auth';
 import { loadChatRoleWithContext } from './auth';
 import { applyConfigShortcut, isConfigShortcutValue, parseConfigShortcut } from './env-shortcut';
+import { ASK_CITY, routePluginIntent } from './intent';
 import { MENU_COMMANDS } from './menu-commands';
 import {
     AdminCommandHandler,
@@ -224,6 +225,18 @@ export async function handleCommandMessage(
         }
     }
 
+    // Natural-language / reply-keyboard routing: «قیمت ارز گودی», button
+    // labels like «ارز» etc. become plugin commands before the LLM sees them.
+    const routed = routePluginIntent(text);
+    if (routed === ASK_CITY) {
+        return MessageSender.fromMessage(context.SHARE_CONTEXT.botToken, message).sendPlainText(
+            'کدوم شهر؟ مثلاً بگو: هوای رم چطوره',
+        );
+    }
+    if (routed) {
+        text = routed;
+    }
+
     if (ENV.CONFIG.settings.devMode) {
         // 插入调试命令(仅在请求内,避免污染全局注册表)
         for (const cmd of [...SYSTEM_COMMANDS, new EchoCommandHandler()]) {
@@ -239,7 +252,12 @@ export async function handleCommandMessage(
             continue;
         }
         const key = plugin.command;
-        if (text === key || text.startsWith(`${key} `)) {
+        // Plugin commands are stored with or without a leading slash in KV;
+        // accept both «arz» and «/arz» (and «/arz@BotName» in groups).
+        const bare = key.replace(/^\//, '');
+        const firstToken = text.split(' ')[0].replace(/^\//, '').split('@')[0];
+        if (firstToken === bare) {
+            text = `/${bare}${text.slice(text.split(' ')[0].length)}`;
             try {
                 let template = (plugin.template || '').trim();
                 if (template.startsWith('http')) {
@@ -247,7 +265,7 @@ export async function handleCommandMessage(
                 }
                 return await handlePluginCommand(
                     message,
-                    key,
+                    `/${bare}`,
                     plugin.description,
                     text,
                     JSON.parse(template),

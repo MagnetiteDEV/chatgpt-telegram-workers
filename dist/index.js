@@ -3504,6 +3504,58 @@ var ChatHandler = class {
   };
 };
 
+// ../../lib/core/dist/bot/command/intent.js
+var PLUGIN_KEYBOARD = {
+  keyboard: [
+    [{ text: "ارز" }, { text: "طلا" }, { text: "کریپتو" }],
+    [{ text: "آب‌وهوا" }, { text: "خبر" }, { text: "شعر" }],
+    [{ text: "مدل‌ها" }, { text: "چت جدید" }, { text: "راهنما" }]
+  ],
+  resize_keyboard: true,
+  is_persistent: true
+};
+var ASK_CITY = "__ask_city__";
+var BUTTON_ROUTES = {
+  "ارز": "/arz",
+  "طلا": "/gold",
+  "کریپتو": "/crypto",
+  "آب و هوا": ASK_CITY,
+  "خبر": "/news",
+  "اخبار": "/news",
+  "شعر": "/sher",
+  "مدل ها": "/models",
+  "چت جدید": "/new",
+  "راهنما": "/help"
+};
+function normalizeIntentText(raw) {
+  return raw.toLowerCase().replace(/ي/g, "ی").replace(/ك/g, "ک").replace(/‌/g, " ").replace(/[؟?!،.؛:«»"'()\-]/g, " ").replace(/(?:^|\s)(?:گودی|goodi)(?=\s|$)/g, " ").replace(/\s+/g, " ").replace(/آب وهوا/g, "آب و هوا").trim();
+}
+var PRICE_WORDS = /(?:^|\s)(?:قیمت|نرخ|چنده|چند شده|چقدره|چقدر شده)(?:\s|$)/;
+function routePluginIntent(raw) {
+  if (raw.trim().startsWith("/")) return null;
+  const text = normalizeIntentText(raw);
+  if (!text) return null;
+  if (BUTTON_ROUTES[text]) return BUTTON_ROUTES[text];
+  const words = text.split(" ");
+  if (words.length > 7 || text.length > 60) return null;
+  const has = (re) => re.test(text);
+  if (has(/(?:^|\s)(?:آب و هوا|هوای|هوا)(?:\s|$)/) && has(/(?:چطور|چنده|امروز|آب و هوا|هوای)/)) {
+    const city = text.replace(/^(?:آب و هوای|آب و هوا|هوای|هوا)\s*/, "").replace(/\s*(?:چطوره|چطور است|چطور|چنده|امروز|فردا|است|هست)\s*$/g, "").trim();
+    return city ? `/weather ${city}` : ASK_CITY;
+  }
+  if (PRICE_WORDS.test(text)) {
+    if (has(/بیت کوین|اتریوم|کریپتو|ارز دیجیتال|دوج|سولانا/)) return "/crypto";
+    if (has(/(?:^|\s)(?:طلا|طلای|سکه|مثقال)(?:\s|$)/)) return "/gold";
+    if (has(/(?:^|\s)(?:ارز|دلار|یورو|پوند|درهم|لیر|یوان|روبل)(?:\s|$)/)) return "/arz";
+  }
+  if (has(/^(?:خبر|اخبار)(?:\s|$)/)) {
+    const topic = text.replace(/^(?:خبر|اخبار)\s*/, "").replace(/^(?:امروز|چیه|جدید)\s*/, "").trim();
+    return topic && topic !== "امروز" ? `/news ${topic}` : "/news";
+  }
+  if (has(/(?:^|\s)شعر(?:\s|$)/) && has(/(?:بگو|بخون|بخوان|بده|یه|یک)/)) return "/sher";
+  return null;
+}
+
 // ../../lib/core/dist/bot/command/system.js
 function escapeHtml(text) {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -3575,6 +3627,14 @@ var HelpCommandHandler = class {
 `;
       }
     }
+    helpMsg += "\nبدون فرمان هم می‌شه گفت: «قیمت ارز»، «قیمت طلا چنده»، «هوای رم چطوره»، «خبر چیه»، «یه شعر بگو» — یا از دکمه‌های پایین استفاده کن.";
+    if (!isGroupChat(message.chat.type)) {
+      return sender.sendRawMessage({
+        chat_id: message.chat.id,
+        text: helpMsg,
+        reply_markup: PLUGIN_KEYBOARD
+      });
+    }
     return sender.sendPlainText(helpMsg);
   };
 };
@@ -3586,13 +3646,8 @@ var BaseNewCommandHandler = class {
       chat_id: message.chat.id,
       text
     };
-    if (ENV.CONFIG.settings.showReplyButton && !isGroupChat(message.chat.type)) {
-      params.reply_markup = {
-        keyboard: [[{ text: "/new" }, { text: "/redo" }]],
-        selective: true,
-        resize_keyboard: true,
-        one_time_keyboard: false
-      };
+    if (!isGroupChat(message.chat.type)) {
+      params.reply_markup = PLUGIN_KEYBOARD;
     } else {
       params.reply_markup = {
         remove_keyboard: true,
@@ -3916,6 +3971,13 @@ async function handleCommandMessage(message, context) {
       break;
     }
   }
+  const routed = routePluginIntent(text);
+  if (routed === ASK_CITY) {
+    return MessageSender.fromMessage(context.SHARE_CONTEXT.botToken, message).sendPlainText("کدوم شهر؟ مثلاً بگو: هوای رم چطوره");
+  }
+  if (routed) {
+    text = routed;
+  }
   if (ENV.CONFIG.settings.devMode) {
     for (const cmd of [...SYSTEM_COMMANDS, new EchoCommandHandler()]) {
       if (text === cmd.command || text.startsWith(`${cmd.command} `)) {
@@ -3928,13 +3990,16 @@ async function handleCommandMessage(message, context) {
       continue;
     }
     const key = plugin.command;
-    if (text === key || text.startsWith(`${key} `)) {
+    const bare = key.replace(/^\//, "");
+    const firstToken = text.split(" ")[0].replace(/^\//, "").split("@")[0];
+    if (firstToken === bare) {
+      text = `/${bare}${text.slice(text.split(" ")[0].length)}`;
       try {
         let template = (plugin.template || "").trim();
         if (template.startsWith("http")) {
           template = await fetch(template).then((r) => r.text());
         }
-        return await handlePluginCommand(message, key, plugin.description, text, JSON.parse(template), plugin.env, context);
+        return await handlePluginCommand(message, `/${bare}`, plugin.description, text, JSON.parse(template), plugin.env, context);
       } catch (e) {
         return MessageSender.fromMessage(context.SHARE_CONTEXT.botToken, message).sendPlainText(`ERROR: invalid plugin template: ${e.message}`);
       }
