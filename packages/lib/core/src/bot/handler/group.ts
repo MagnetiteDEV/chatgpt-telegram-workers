@@ -86,7 +86,7 @@ export class GroupMention implements MessageHandler {
         // Wake by name: «گودی» or "Goodi" anywhere in the message counts as a mention
         if (!isMention) {
             const wakeText = `${message.text || ''} ${message.caption || ''}`;
-            if (/گودی|goodi/i.test(wakeText)) {
+            if (/(?:^|[\s،.؟!؛:«»"'()\-])(?:گودی|goodi)(?=$|[\s،.؟!؛:«»"'()\-])/iu.test(wakeText)) {
                 isMention = true;
             }
         }

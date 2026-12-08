@@ -1,6 +1,7 @@
 import type { Message } from '@chatgpt-telegram-workers/ai';
 import type { AppConfig } from '@chatgpt-telegram-workers/config';
 import type { ChatAgent, HistoryModifier, StreamHandler } from './types';
+import { buildChatAgents } from './agent';
 import { ENV } from '@chatgpt-telegram-workers/config';
 
 function textOf(message: Message): string {
@@ -37,7 +38,7 @@ async function loadHistory(key: string, config: AppConfig): Promise<Message[]> {
     try {
         const parsed = JSON.parse(await ENV.DATABASE.get(key));
         if (Array.isArray(parsed)) {
-            history = parsed;
+            history = parsed.filter(m => m && typeof m.content !== 'string' || (m && m.content.trim()));
         }
     } catch (e) {
         console.error(e);
@@ -97,7 +98,29 @@ export async function requestCompletionsFromLLM(
         throw new Error('Message is empty');
     }
 
-    const text = await agent.chat([...history, message], onStream);
+    let text = '';
+    let streamed = false;
+    const trackingStream: StreamHandler | null = onStream
+        ? async (chunk: string) => { streamed = true; await onStream(chunk); }
+        : null;
+    try {
+        text = await agent.chat([...history, message], trackingStream);
+        if (!text.trim()) throw new Error('Empty response');
+    } catch (e) {
+        if (streamed) throw e;
+        const order = ['coarena', 'zai', 'gemini', 'nim', 'openrouter', 'workers-ai'];
+        const fallbacks = buildChatAgents(config)
+            .filter(a => a.name !== agent.name)
+            .sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
+        let lastError: unknown = e;
+        for (const fb of fallbacks) {
+            try {
+                text = await fb.chat([...history, message], trackingStream);
+                if (text.trim()) { text += `\n\n(answered by ${fb.name} as fallback)`; lastError = null; break; }
+            } catch (err) { lastError = err; if (streamed) break; }
+        }
+        if (lastError) throw lastError;
+    }
     if (!historyDisabled) {
         const stored = historyImagePlaceholder ? stripImages(message, historyImagePlaceholder) : message;
         const next: Message[] = [...history, stored, { role: 'assistant', content: text }];
