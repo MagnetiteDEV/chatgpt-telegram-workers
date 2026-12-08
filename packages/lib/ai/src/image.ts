@@ -109,11 +109,19 @@ export async function fetchImageAsBase64(
     url: string,
     doFetch: typeof fetch = fetch,
 ): Promise<{ base64: string; mimeType: string }> {
-    const response = await doFetch(url);
+    // URL ممکن است حاوی توکن بات تلگرام باشد: هرگز در خطا/لاگ نیاید؛ سقف حجم و تایم‌اوت هم اعمال می‌شود
+    const response = await doFetch(url, { signal: AbortSignal.timeout(15000) });
     if (!response.ok) {
-        throw new Error(`Failed to fetch image ${url}: ${response.status} ${response.statusText}`);
+        throw new Error(`Failed to fetch image: ${response.status} ${response.statusText}`);
+    }
+    const declared = Number(response.headers.get('content-length') || 0);
+    if (declared > 10 * 1024 * 1024) {
+        throw new Error('Image too large');
     }
     const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength > 10 * 1024 * 1024) {
+        throw new Error('Image too large');
+    }
     const base64 = bytesToBase64(bytes);
     return { base64, mimeType: imageFormatFromBase64(base64) };
 }

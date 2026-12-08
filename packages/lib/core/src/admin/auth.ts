@@ -87,7 +87,8 @@ export async function validateInitData(
     }
 
     const authDate = Number(params.get('auth_date') || '0');
-    if (!authDate || Math.floor(Date.now() / 1000) - authDate > MAX_AUTH_AGE_SECONDS) {
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    if (!authDate || nowSeconds - authDate > MAX_AUTH_AGE_SECONDS || authDate - nowSeconds > 300) {
         return { ok: false, reason: 'expired' };
     }
 

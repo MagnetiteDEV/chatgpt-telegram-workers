@@ -7,7 +7,7 @@ var DEFAULT_SETTINGS = {
   defaultParseMode: "Markdown",
   systemInitMessage: null,
   streamMode: true,
-  chatCompleteApiTimeout: 0,
+  chatCompleteApiTimeout: 60,
   maxOutputTokens: 0,
   telegramMinStreamInterval: 0,
   telegramPhotoSizeOffset: 1,
@@ -877,11 +877,17 @@ function cachedDataURI(url, doFetch) {
   return value;
 }
 async function fetchImageAsBase64(url, doFetch = fetch) {
-  const response = await doFetch(url);
+  const response = await doFetch(url, { signal: AbortSignal.timeout(15e3) });
   if (!response.ok) {
-    throw new Error(`Failed to fetch image ${url}: ${response.status} ${response.statusText}`);
+    throw new Error(`Failed to fetch image: ${response.status} ${response.statusText}`);
+  }
+  if (Number(response.headers.get("content-length") || 0) > 10 * 1024 * 1024) {
+    throw new Error("Image too large");
   }
   const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.byteLength > 10 * 1024 * 1024) {
+    throw new Error("Image too large");
+  }
   const base64 = bytesToBase64(bytes);
   return { base64, mimeType: imageFormatFromBase64(base64) };
 }
@@ -2132,12 +2138,13 @@ async function loadHistory(key, config) {
   try {
     const parsed = JSON.parse(await ENV.DATABASE.get(key));
     if (Array.isArray(parsed)) {
-      history = parsed;
+      history = parsed.filter((m) => m && (typeof m.content !== 'string' || m.content.trim()));
     }
   } catch (e) {
     console.error(e);
   }
-  const { autoTrimHistory, maxHistoryLength, maxTokenLength } = config.settings;
+  const { autoTrimHistory, maxHistoryLength, maxTokenLength, historyImagePlaceholder } = config.settings;
+  history = history.map((m) => stripImages(m, historyImagePlaceholder || "[image]"));
   if (autoTrimHistory && maxHistoryLength > 0) {
     history = trimHistory(history, maxHistoryLength, maxTokenLength);
   }
@@ -2148,9 +2155,12 @@ function stripImages(message, placeholder) {
     return message;
   }
   const imageCount = message.content.filter((part) => part.type === "image").length;
-  const lastText = message.content.findLast((part) => part.type === "text");
-  if (imageCount === 0 || !lastText) {
+  if (imageCount === 0) {
     return message;
+  }
+  const lastText = message.content.findLast((part) => part.type === "text");
+  if (!lastText) {
+    return { role: message.role, content: placeholder.repeat(imageCount).trim() };
   }
   const content = message.content.filter((part) => part.type !== "image").map((part) => part === lastText ? { type: "text", text: part.text + ` ${placeholder}`.repeat(imageCount) } : part);
   return { role: message.role, content };
@@ -2170,9 +2180,30 @@ async function requestCompletionsFromLLM(message, historyKey, config, agent, mod
   if (!message) {
     throw new Error("Message is empty");
   }
-  const text = await agent.chat([...history, message], onStream);
+  let text = "";
+  let streamed = false;
+  const trackingStream = onStream ? async (chunk) => { streamed = true; await onStream(chunk); } : null;
+  try {
+    text = await agent.chat([...history, message], trackingStream);
+    if (!text.trim()) throw new Error("Empty response");
+  } catch (e) {
+    if (streamed) throw e;
+    const order = ["coarena", "zai", "gemini", "nim", "openrouter", "workers-ai"];
+    const seen = new Set([agent.name]);
+    const fallbacks = buildChatAgents(config).filter((a) => !seen.has(a.name) && seen.add(a.name)).sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
+    let lastError = e;
+    const deadline = Date.now() + 1e5;
+    for (const fb of fallbacks) {
+      if (Date.now() > deadline) break;
+      try {
+        text = await fb.chat([...history, message], trackingStream);
+        if (text.trim()) { text += "\n\n(answered by " + fb.name + " as fallback)"; lastError = null; break; }
+      } catch (err) { lastError = err; if (streamed) break; }
+    }
+    if (lastError) throw lastError;
+  }
   if (!historyDisabled) {
-    const stored = historyImagePlaceholder ? stripImages(message, historyImagePlaceholder) : message;
+    const stored = stripImages(message, historyImagePlaceholder || "[image]");
     const next = [...history, stored, { role: "assistant", content: text }];
     await ENV.DATABASE.put(historyKey, JSON.stringify(next)).catch(console.error);
   }
@@ -2191,7 +2222,7 @@ var RpcError = class extends Error {
 function jsonResponse(body) {
   return new Response(JSON.stringify(body), {
     status: 200,
-    headers: { "Content-Type": "application/json; charset=utf-8" }
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }
   });
 }
 function createRpcHandler(methods) {
@@ -2275,7 +2306,8 @@ async function validateInitData(initData, botToken) {
     return { ok: false, reason: "invalid hash" };
   }
   const authDate = Number(params.get("auth_date") || "0");
-  if (!authDate || Math.floor(Date.now() / 1e3) - authDate > MAX_AUTH_AGE_SECONDS) {
+  const nowSeconds = Math.floor(Date.now() / 1e3);
+  if (!authDate || nowSeconds - authDate > MAX_AUTH_AGE_SECONDS || authDate - nowSeconds > 300) {
     return { ok: false, reason: "expired" };
   }
   const userRaw = params.get("user");
@@ -2382,6 +2414,7 @@ function createAdminMethods() {
           throw new RpcError(400, "ADMIN_ID must be set to use password login");
         }
         if (!checkPassword(body.password)) {
+          await new Promise((resolve) => setTimeout(resolve, 1e3));
           throw new RpcError(401, "invalid password");
         }
         return { token: await createSession(ENV.ADMIN_ID) };
@@ -4121,6 +4154,12 @@ var GroupMention = class {
       message.caption = res.content.trim();
     }
     if (!isMention) {
+      const wakeText = `${message.text || ""} ${message.caption || ""}`;
+      if (/(?:^|[\s،.؟!؛:«»"'()\-])(?:گودی|goodi)(?=$|[\s،.؟!؛:«»"'()\-])/iu.test(wakeText)) {
+        isMention = true;
+      }
+    }
+    if (!isMention) {
       throw new Error("Not mention");
     }
     return null;
@@ -4189,7 +4228,7 @@ function makeResponse200(resp) {
 function html(body) {
   return new Response(body, {
     status: 200,
-    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store, must-revalidate" }
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store, must-revalidate", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" }
   });
 }
 async function bindWebhook(domain) {

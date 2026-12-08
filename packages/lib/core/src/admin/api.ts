@@ -44,6 +44,8 @@ export function createAdminMethods(): RpcMethods {
                     throw new RpcError(400, 'ADMIN_ID must be set to use password login');
                 }
                 if (!checkPassword(body.password)) {
+                    // تأخیر ثابت برای کندکردن حدس رمز (brute force)
+                    await new Promise(resolve => setTimeout(resolve, 1000));
                     throw new RpcError(401, 'invalid password');
                 }
                 return { token: await createSession(ENV.ADMIN_ID) };

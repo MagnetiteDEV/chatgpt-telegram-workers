@@ -8,7 +8,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     defaultParseMode: 'Markdown',
     systemInitMessage: null,
     streamMode: true,
-    chatCompleteApiTimeout: 0,
+    chatCompleteApiTimeout: 60,
     maxOutputTokens: 0,
     telegramMinStreamInterval: 0,
     telegramPhotoSizeOffset: 1,

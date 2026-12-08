@@ -54,7 +54,7 @@ function html(body: string): Response {
         status: 200,
         // 单文件页面无版本化资源 URL,必须禁掉 webview 的启发式缓存,
         // 否则 Telegram 客户端会停留在旧版本页面上
-        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store, must-revalidate' },
+        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store, must-revalidate', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' },
     });
 }
 

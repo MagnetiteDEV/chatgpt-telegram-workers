@@ -43,7 +43,9 @@ async function loadHistory(key: string, config: AppConfig): Promise<Message[]> {
     } catch (e) {
         console.error(e);
     }
-    const { autoTrimHistory, maxHistoryLength, maxTokenLength } = config.settings;
+    const { autoTrimHistory, maxHistoryLength, maxTokenLength, historyImagePlaceholder } = config.settings;
+    // پاک‌سازی تاریخچه‌های قدیمی که ممکن است URL عکس حاوی توکن بات داشته باشند
+    history = history.map(m => stripImages(m, historyImagePlaceholder || '[image]'));
     if (autoTrimHistory && maxHistoryLength > 0) {
         history = trimHistory(history, maxHistoryLength, maxTokenLength);
     }
@@ -56,9 +58,13 @@ function stripImages(message: Message, placeholder: string): Message {
         return message;
     }
     const imageCount = message.content.filter(part => part.type === 'image').length;
-    const lastText = message.content.findLast(part => part.type === 'text');
-    if (imageCount === 0 || !lastText) {
+    if (imageCount === 0) {
         return message;
+    }
+    // URL عکس تلگرام حاوی توکن بات است و نباید در تاریخچه ذخیره یا به پرووایدر بعدی پاس داده شود
+    const lastText = message.content.findLast(part => part.type === 'text');
+    if (!lastText) {
+        return { role: message.role, content: placeholder.repeat(imageCount).trim() };
     }
     const content = message.content
         .filter(part => part.type !== 'image')
@@ -109,11 +115,14 @@ export async function requestCompletionsFromLLM(
     } catch (e) {
         if (streamed) throw e;
         const order = ['coarena', 'zai', 'gemini', 'nim', 'openrouter', 'workers-ai'];
+        const seen = new Set<string>([agent.name]);
         const fallbacks = buildChatAgents(config)
-            .filter(a => a.name !== agent.name)
+            .filter(a => !seen.has(a.name) && seen.add(a.name))
             .sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
         let lastError: unknown = e;
+        const deadline = Date.now() + 100_000;
         for (const fb of fallbacks) {
+            if (Date.now() > deadline) break;
             try {
                 text = await fb.chat([...history, message], trackingStream);
                 if (text.trim()) { text += `\n\n(answered by ${fb.name} as fallback)`; lastError = null; break; }
@@ -122,7 +131,7 @@ export async function requestCompletionsFromLLM(
         if (lastError) throw lastError;
     }
     if (!historyDisabled) {
-        const stored = historyImagePlaceholder ? stripImages(message, historyImagePlaceholder) : message;
+        const stored = stripImages(message, historyImagePlaceholder || '[image]');
         const next: Message[] = [...history, stored, { role: 'assistant', content: text }];
         await ENV.DATABASE.put(historyKey, JSON.stringify(next)).catch(console.error);
     }
