@@ -145,7 +145,7 @@ export class BourseHandler implements MessageHandler {
             // Shorthand: گودی <نماد> / گودی قیمت <نماد> / قیمت <نماد> چنده / private bare <نماد>
             // Dynamic exact-match against TSETMC (all TSE + Fara Bourse symbols);
             // no exact match -> fall through to normal chat.
-            const reserved = ['شاخص','بورس','صف','اسکن','ارز','طلا','خبر','شعر','مدل‌ها','راهنما','سلام','قیمت'];
+            const reserved = ['شاخص','بورس','صف','اسکن','ارز','طلا','خبر','شعر','مدل‌ها','راهنما','سلام','قیمت','ریپو'];
             let cand: string | null = null;
             const pm = text.match(/^(?:گودی\s+)?قیمت\s+(\S+)(?:\s+چنده)?[؟?]?$/) || text.match(/^قیمت\s+(\S+)\s+چنده[؟?]?$/);
             const gm = text.match(/^گودی\s+(\S+)$/);

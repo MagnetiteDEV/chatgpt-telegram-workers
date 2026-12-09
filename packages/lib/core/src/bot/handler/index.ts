@@ -6,6 +6,7 @@ import { WorkerContext } from '../context';
 import { GroupMention } from './group';
 import { VtScanHandler } from './vtscan';
 import { BourseHandler } from './bourse';
+import { RepoAuditHandler } from './repoaudit';
 import {
     AccessFilter,
     CallbackQueryHandler,
@@ -40,6 +41,8 @@ const SHARE_HANDLER: UpdateHandler[] = [
         new SaveLastMessage(),
         // VirusTotal file scan (document / /vtupload)
         new VtScanHandler(),
+        // Repo audit (گودی ریپو owner/repo)
+        new RepoAuditHandler(),
         // Tehran Stock Exchange (بورس/شاخص/صف)
         new BourseHandler(),
         // 处理命令消息
