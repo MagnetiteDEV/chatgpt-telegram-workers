@@ -64,8 +64,15 @@ function queueLines(best: any[]): string[] {
     );
 }
 
-async function quote(query: string): Promise<string> {
-    const sym = await findSymbol(query);
+async function exactSymbol(query: string): Promise<any | null> {
+    const q = norm(query);
+    const data = await tsetmc(`/Instrument/GetInstrumentSearch/${encodeURIComponent(q)}`);
+    const list: any[] = data?.instrumentSearch || [];
+    return list.find(x => norm(x.lVal18AFC) === q) || null;
+}
+
+async function quote(query: string, prefound?: any): Promise<string> {
+    const sym = prefound || await findSymbol(query);
     if (!sym) return `نماد «${query}» پیدا نشد. اسم دقیق نماد رو بفرست، مثلاً: گودی بورس فولاد`;
     const [info, best] = await Promise.all([
         tsetmc(`/ClosingPrice/GetClosingPriceInfo/${sym.insCode}`).catch(() => null),
@@ -134,6 +141,25 @@ export class BourseHandler implements MessageHandler {
             }
             if (/^(?:گودی\s+)?(?:بورس|صف)$/.test(text)) {
                 return sender.sendPlainText('کدوم نماد؟ مثلاً:\nگودی بورس فولاد\nگودی صف فولاد\nگودی شاخص');
+            }
+            // Shorthand: گودی <نماد> / گودی قیمت <نماد> / قیمت <نماد> چنده / private bare <نماد>
+            // Dynamic exact-match against TSETMC (all TSE + Fara Bourse symbols);
+            // no exact match -> fall through to normal chat.
+            const reserved = ['شاخص','بورس','صف','اسکن','ارز','طلا','خبر','شعر','مدل‌ها','راهنما','سلام','قیمت'];
+            let cand: string | null = null;
+            const pm = text.match(/^(?:گودی\s+)?قیمت\s+(\S+)(?:\s+چنده)?[؟?]?$/) || text.match(/^قیمت\s+(\S+)\s+چنده[؟?]?$/);
+            const gm = text.match(/^گودی\s+(\S+)$/);
+            if (pm) cand = pm[1];
+            else if (gm) cand = gm[1];
+            else if (message.chat?.type === 'private' && /^\S+$/.test(text) && text.length <= 14) cand = text;
+            if (cand && !reserved.includes(cand) && /^[\u0600-\u06FF0-9]+$/.test(cand)) {
+                const sym = await exactSymbol(cand).catch(() => null);
+                if (sym) {
+                    await sender.sendPlainText(`📈 دارم «${cand}» رو از بورس می‌گیرم…`).catch(() => undefined);
+                    return sender.sendPlainText(await quote(cand, sym));
+                }
+                if (pm) return sender.sendPlainText(`نماد «${cand}» پیدا نشد. اسم دقیق نماد رو بفرست، مثلاً: گودی فولاد`);
+                return null;
             }
         } catch (e) {
             return sender.sendPlainText(`خطا در گرفتن داده بورس: ${(e as Error).message}؛ کمی بعد دوباره بفرست.`);
