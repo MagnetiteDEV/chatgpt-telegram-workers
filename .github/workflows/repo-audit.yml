@@ -23,11 +23,24 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NO_COLOR: "1"
+          COLUMNS: "160"
         run: |
           set +e
           uvx --from git+https://github.com/apolonsoft/repo-auditor repo-auditor "${{ inputs.repo }}" > audit.txt 2>&1
           echo "exit_code=$?" >> "$GITHUB_OUTPUT"
-          tail -c 3500 audit.txt > audit-tail.txt
+          python3 - <<'PY'
+          import re
+          t=open('audit.txt',encoding='utf-8',errors='ignore').read()
+          t=re.sub(r'\x1b\[[0-9;]*m','',t)
+          lines=[]
+          for ln in t.splitlines():
+              ln=re.sub(r'[│┃┏┓┗┛┣┫┳┻╋━─╭╮╰╯┡┩┇┄]',' ',ln)
+              ln=re.sub(r'\s+',' ',ln).strip()
+              if ln and not ln.startswith(('Building repo-auditor','Built repo-auditor','Downloading','Downloaded','Installed','Fetching remote')):
+                  lines.append(ln)
+          open('audit-tail.txt','w',encoding='utf-8').write('\n'.join(lines)[-3500:])
+          PY
       - name: Send result to Telegram
         if: always()
         env:
