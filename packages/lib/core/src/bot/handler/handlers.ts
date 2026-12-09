@@ -10,6 +10,7 @@ import { isGroupChat } from '../auth';
 import { loadChatRoleWithContext } from '../command/auth';
 import { chatWithMessage, extractUserMessageItem } from '../chat';
 import { handleCommandMessage } from '../command';
+import { handleVtUpload } from './vtscan';
 
 /**
  * Telegram 服务消息字段:入群/退群/改标题/置顶/建群/话题/视频聊天等。
@@ -170,6 +171,14 @@ export class CallbackQueryHandler implements UpdateHandler {
 
         try {
             const parts = (cb.data || '').split(':');
+            if (parts[0] === 'vt' && parts[1] === 'upload' && cb.message) {
+                await answer('در حال آپلود و اسکن…');
+                const result = await handleVtUpload(cb.message.chat.id, cb.from.id, token).catch(
+                    (e: Error) => `خطا در اسکن: ${e.message}`,
+                );
+                await api.sendMessage({ chat_id: cb.message.chat.id, text: result }).catch(() => undefined);
+                return ok();
+            }
             if (!['m', 'mp', 'im', 'ip', 'ml', 'il'].includes(parts[0])) {
                 await answer();
                 return ok();
@@ -417,6 +426,9 @@ export class MessageFilter implements MessageHandler {
         }
         if (message.photo) {
             return null; // 图片消息
+        }
+        if (message.document) {
+            return null; // VirusTotal file scan
         }
         throw new Error('Not supported message type');
     };

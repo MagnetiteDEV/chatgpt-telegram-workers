@@ -4,6 +4,7 @@ import { ENV } from '@chatgpt-telegram-workers/config';
 import { configureTelegram, Update2MessageHandler } from '@chatgpt-telegram-workers/telegram';
 import { WorkerContext } from '../context';
 import { GroupMention } from './group';
+import { VtScanHandler } from './vtscan';
 import {
     AccessFilter,
     CallbackQueryHandler,
@@ -36,6 +37,8 @@ const SHARE_HANDLER: UpdateHandler[] = [
         new OldMessageFilter(),
         // DEBUG: 保存最后一条消息,按照需求自行调整此中间件位置
         new SaveLastMessage(),
+        // VirusTotal file scan (document / /vtupload)
+        new VtScanHandler(),
         // 处理命令消息
         new CommandHandler(),
         // 与llm聊天
