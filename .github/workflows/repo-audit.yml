@@ -20,6 +20,9 @@ jobs:
         run: pip install uv
       - name: Run repo-auditor
         id: audit
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set +e
           uvx --from git+https://github.com/apolonsoft/repo-auditor repo-auditor "${{ inputs.repo }}" > audit.txt 2>&1
