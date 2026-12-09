@@ -81,6 +81,44 @@ export async function handleVtUpload(chatId: number, userId: number, token: stri
     return 'فایل آپلود شد ولی نتیجه هنوز آماده نیست؛ چند دقیقه دیگه دوباره فایل رو بفرست تا هشش چک بشه.';
 }
 
+
+export async function scanTarget(target: string): Promise<string> {
+    const key = vtKey();
+    if (!key) return 'کلید VirusTotal تنظیم نشده؛ توی پنل، env پلاگین vt یا scan رو با VT_KEY پر کن.';
+    const t = target.trim().replace(/[<>]/g, '');
+    if (!t) return 'چی رو اسکن کنم؟ مثلاً: گودی اسکن example.com';
+    let kind = 'دامنه';
+    let path = '';
+    if (/^[a-fA-F0-9]{32}$|^[a-fA-F0-9]{40}$|^[a-fA-F0-9]{64}$/.test(t)) {
+        kind = 'هش فایل'; path = `/files/${t}`;
+    } else if (/^\d{1,3}(\.\d{1,3}){3}$/.test(t)) {
+        kind = 'IP'; path = `/ip_addresses/${t}`;
+    } else if (/^https?:\/\//i.test(t)) {
+        kind = 'لینک';
+        const id = btoa(t).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        path = `/urls/${id}`;
+        let res = await vtFetch(key, path);
+        if (res.status === 404) {
+            await vtFetch(key, '/urls', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `url=${encodeURIComponent(t)}` });
+            await new Promise(r => setTimeout(r, 15000));
+            res = await vtFetch(key, path);
+        }
+        if (res.status === 200) return statsText(`${kind}: ${t}`, res.json?.data?.attributes?.last_analysis_stats);
+        return 'لینک هنوز اسکن نشده؛ کمی بعد دوباره بفرست.';
+    } else if (/^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(t)) {
+        path = `/domains/${t.toLowerCase()}`;
+    } else {
+        return 'این رو نفهمیدم؛ دامنه، IP، لینک یا هش فایل بفرست. مثلاً: گودی اسکن example.com';
+    }
+    const res = await vtFetch(key, path);
+    if (res.status === 200) {
+        const attrs = res.json?.data?.attributes;
+        return statsText(`${kind}: ${t}`, attrs?.last_analysis_stats, attrs?.meaningful_name);
+    }
+    if (res.status === 404) return `${kind} «${t}» توی VirusTotal پیدا نشد.`;
+    return `VirusTotal خطا داد (${res.status})؛ کلید یا سقف روزانه رو چک کن.`;
+}
+
 export class VtScanHandler implements MessageHandler {
     handle = async (message: Telegram.Message, context: WorkerContext): Promise<Response | null> => {
         const token = context.SHARE_CONTEXT.botToken;
@@ -94,6 +132,19 @@ export class VtScanHandler implements MessageHandler {
             } catch (e) {
                 return sender.sendPlainText(`خطا در اسکن: ${(e as Error).message}`);
             }
+        }
+
+        const scanMatch = text.match(/^(?:گودی[\s‌]+)?اسکن(?:[\s‌]+کن)?[\s‌]+(\S+)$/)
+            || text.match(/^اسکن[\s‌]+کن[\s‌]+(\S+)$/);
+        if (scanMatch && /(?:گودی|اسکن\s+کن)/.test(text)) {
+            try {
+                return sender.sendPlainText(await scanTarget(scanMatch[1]));
+            } catch (e) {
+                return sender.sendPlainText(`خطا در اسکن: ${(e as Error).message}`);
+            }
+        }
+        if (/^(?:گودی[\s‌]+اسکن|اسکن[\s‌]+کن)$/.test(text)) {
+            return sender.sendPlainText('چی رو اسکن کنم؟ مثلاً: گودی اسکن example.com\nدامنه، IP، لینک یا هش فایل می‌تونی بدی، یا خود فایل رو بفرست.');
         }
 
         const doc = message.document;
