@@ -69,6 +69,112 @@ async function cacheSymbol(sym: any): Promise<void> {
     } catch { /* best effort */ }
 }
 
+// --- Mofid BourseView (bv.emofid.com) primary source ---
+// TSETMC throttles/drops foreign IPs (Cloudflare egress); Mofid's public
+// gateway answers from abroad in ~2s (live-tested 2026-12-09). No key/account.
+// The accept-info header is what bv.emofid.com's own web app sends.
+const MOFID = 'https://bv.emofid.com/gateway';
+async function mofid(path: string, timeoutMs = 10000): Promise<any> {
+    const resp = await fetch(`${MOFID}${path}`, {
+        headers: {
+            'User-Agent': UA,
+            Accept: 'application/json, text/plain, */*',
+            Referer: 'https://bv.emofid.com/market',
+            'accept-info': `${Date.now() * 4564567}.3094776426`,
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!resp.ok) throw new Error(`Mofid ${resp.status}`);
+    return resp.json();
+}
+
+type MSym = { symbol: string; name: string; isin: string; exchange?: string };
+const MSEED: Record<string, MSym> = {
+    'فولاد': { symbol: 'فولاد', name: 'فولاد مبارکه اصفهان', isin: 'IRO1FOLD0001', exchange: 'بورس تهران' },
+    'خساپا': { symbol: 'خساپا', name: 'سایپا', isin: 'IRO1SIPA0001', exchange: 'بورس تهران' },
+    'شستا': { symbol: 'شستا', name: 'سرمایه گذاری تامین اجتماعی', isin: 'IRO1TAMN0001', exchange: 'بورس تهران' },
+    'مارون': { symbol: 'مارون', name: 'پتروشیمی مارون', isin: 'IRO3PMRZ0001', exchange: 'فرابورس ایران' },
+};
+
+async function mofidTickers(): Promise<MSym[]> {
+    try {
+        const raw = await ENV.DATABASE?.get('bourse:tickers');
+        if (raw) return JSON.parse(raw);
+    } catch { /* refetch */ }
+    const data: any[] = await mofid('/stockTickers', 15000);
+    const slim: MSym[] = (data || [])
+        .filter(x => x?.s && x?.i && (x.t === 'CommonStock' || x.t === 'Right' || String(x.t || '').toLowerCase().includes('etf')))
+        .map(x => ({ symbol: x.s, name: x.n || x.s, isin: x.i, exchange: x.ExchangeNameFA || undefined }));
+    try { await ENV.DATABASE?.put('bourse:tickers', JSON.stringify(slim), { expirationTtl: 86400 }); } catch { /* best effort */ }
+    return slim;
+}
+
+async function mofidResolve(query: string, exactOnly: boolean): Promise<MSym | null> {
+    const q = symKey(query);
+    if (MSEED[q]) return MSEED[q];
+    try {
+        const raw = await ENV.DATABASE?.get(`bourse:isin:${q}`);
+        if (raw) return JSON.parse(raw);
+    } catch { /* cache miss */ }
+    const list = await mofidTickers();
+    let found = list.find(x => symKey(x.symbol) === q) || null;
+    if (!found && !exactOnly) {
+        found = list.find(x => symKey(x.symbol).startsWith(q)) || list.find(x => symKey(x.name).includes(q)) || null;
+    }
+    if (found) {
+        try { await ENV.DATABASE?.put(`bourse:isin:${symKey(found.symbol)}`, JSON.stringify(found), { expirationTtl: 2592000 }); } catch { /* best effort */ }
+    }
+    return found;
+}
+
+function mofidQueueLines(d: any): string[] {
+    const levels = d?.bidAskList || {};
+    return Object.keys(levels).sort((a, b) => Number(a) - Number(b)).slice(0, 5).map(k => {
+        const b = levels[k];
+        return `${b.rank}. خرید ${num(b.bidPrice)} (${num(b.bidQty)} سهم، ${num(b.bidNumberOfOrder)} سفارش) | فروش ${num(b.askPrice)} (${num(b.askQty)} سهم، ${num(b.askNumberOfOrder)} سفارش)`;
+    });
+}
+
+async function mofidQuote(sym: MSym): Promise<string> {
+    const [rows, best] = await Promise.all([
+        mofid(`/symbolLatest?isin=${encodeURIComponent(sym.isin)}`),
+        mofid(`/stockBidAsk?symbol=${encodeURIComponent(sym.isin)}`).catch(() => null),
+    ]);
+    const c = Array.isArray(rows) ? rows[0] : null;
+    if (!c) throw new Error('Mofid empty quote');
+    const lines = [
+        `📈 ${norm(c.tickerFA || sym.symbol)} — ${norm(c.tickerNameFA || sym.name)}${sym.exchange ? ` (${sym.exchange})` : ''}`,
+        `آخرین قیمت: ${num(c.close)} ریال (${pct(c.close, c.previousClosing)})`,
+        `قیمت پایانی: ${num(c.closing)} ریال (${pct(c.closing, c.previousClosing)})`,
+        `دیروز: ${num(c.previousClosing)} | کمترین: ${num(c.low)} | بیشترین: ${num(c.high)}`,
+        `حجم معاملات: ${num(c.volume)} سهم`,
+        `ارزش معاملات: ${num(c.value)} ریال`,
+    ];
+    const q = mofidQueueLines(best);
+    if (q.length) lines.push('صف خرید/فروش:', q[0]);
+    lines.push('منبع: بورس‌ویو مفید (ممکنه بازار بسته باشه و داده آخرین معامله باشه)');
+    return lines.join('\n');
+}
+
+async function mofidQueue(sym: MSym): Promise<string> {
+    const best = await mofid(`/stockBidAsk?symbol=${encodeURIComponent(sym.isin)}`);
+    const q = mofidQueueLines(best);
+    if (!q.length) return `صف «${norm(sym.symbol)}» الان داده‌ای نداره؛ شاید بازار بسته‌ست.`;
+    return [`📊 صف خرید/فروش ${norm(sym.symbol)} — ${norm(sym.name)}`, ...q, 'منبع: بورس‌ویو مفید'].join('\n');
+}
+
+async function mofidIndex(): Promise<string> {
+    const rows = await mofid('/symbolLatest?isin=IRX6XTPI0006');
+    const c = Array.isArray(rows) ? rows[0] : null;
+    if (!c) throw new Error('Mofid empty index');
+    const change = Number(c.close) - Number(c.previousClosing);
+    return [
+        '📊 شاخص کل بورس تهران',
+        `${num(c.close)} واحد (${change >= 0 ? '+' : ''}${num(change)}، ${pct(c.close, c.previousClosing)})`,
+        'منبع: بورس‌ویو مفید (ممکنه بازار بسته باشه)',
+    ].join('\n');
+}
+
 async function findSymbol(query: string): Promise<any | null> {
     const cached = await cachedSymbol(query);
     if (cached) return cached;
@@ -100,7 +206,14 @@ async function exactSymbol(query: string): Promise<any | null> {
 }
 
 async function quote(query: string, prefound?: any): Promise<string> {
-    const sym = prefound || await findSymbol(query);
+    if (prefound?.isin) {
+        try { return await mofidQuote(prefound); } catch { /* fall through */ }
+    }
+    try {
+        const msym = await mofidResolve(query, false);
+        if (msym) return await mofidQuote(msym);
+    } catch { /* TSETMC fallback below */ }
+    const sym = (prefound?.insCode ? prefound : null) || await findSymbol(query);
     if (!sym) return `نماد «${query}» پیدا نشد. اسم دقیق نماد رو بفرست، مثلاً: گودی بورس فولاد`;
     const [info, best] = await Promise.all([
         tsetmc(`/ClosingPrice/GetClosingPriceInfo/${sym.insCode}`).catch(() => null),
@@ -125,6 +238,10 @@ async function quote(query: string, prefound?: any): Promise<string> {
 }
 
 async function queue(query: string): Promise<string> {
+    try {
+        const msym = await mofidResolve(query, false);
+        if (msym) return await mofidQueue(msym);
+    } catch { /* TSETMC fallback below */ }
     const sym = await findSymbol(query);
     if (!sym) return `نماد «${query}» پیدا نشد. مثلاً: گودی صف فولاد`;
     const best = await tsetmc(`/BestLimits/${sym.insCode}`).catch(() => null);
@@ -134,6 +251,7 @@ async function queue(query: string): Promise<string> {
 }
 
 async function index(): Promise<string> {
+    try { return await mofidIndex(); } catch { /* TSETMC fallback below */ }
     const data = await tsetmc('/Index/GetIndexB1LastAll/All/1');
     const list: any[] = data?.indexB1 || [];
     const all = list.find(x => norm(x.lVal30) === 'شاخص کل');
@@ -185,11 +303,15 @@ export class BourseHandler implements MessageHandler {
                 if (explicit) await sender.sendPlainText(`📈 دارم «${cand}» رو از بورس می‌گیرم…`).catch(() => undefined);
                 let sym: any = null;
                 try {
-                    sym = await exactSymbol(cand);
+                    try {
+                        sym = await mofidResolve(cand, true);
+                    } catch {
+                        sym = await exactSymbol(cand);
+                    }
                 } catch {
                     // TSETMC drops/slow-walks foreign IPs; never fall through to LLM
                     // for an explicit «گودی <نماد>» — that produced chat answers.
-                    if (explicit) return sender.sendPlainText(`بورس الان جواب نداد (سرور TSETMC کنده)؛ چند ثانیه بعد دوباره بفرست: گودی ${cand}`);
+                    if (explicit) return sender.sendPlainText(`بورس الان جواب نداد؛ چند ثانیه بعد دوباره بفرست: گودی ${cand}`);
                     return null;
                 }
                 if (sym) {
