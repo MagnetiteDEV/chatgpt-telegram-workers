@@ -2,6 +2,7 @@ import type * as Telegram from 'telegram-bot-api-types';
 import type { WorkerContext } from '../context';
 import type { MessageHandler } from './types';
 import { MessageSender } from '@chatgpt-telegram-workers/telegram';
+import { ENV } from '@chatgpt-telegram-workers/config';
 
 const API = 'https://cdn.tsetmc.com/api';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
@@ -30,13 +31,13 @@ function heven(h: any): string {
     return `${s.slice(0, 2)}:${s.slice(2, 4)}:${s.slice(4, 6)}`;
 }
 
-async function tsetmc(path: string): Promise<any> {
+async function tsetmc(path: string, timeoutMs = 12000, retries = 1): Promise<any> {
     let lastErr: Error | null = null;
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < retries; i++) {
         try {
             const resp = await fetch(`${API}${path}`, {
                 headers: { 'User-Agent': UA, Accept: 'application/json' },
-                signal: AbortSignal.timeout(30000),
+                signal: AbortSignal.timeout(timeoutMs),
             });
             if (!resp.ok) throw new Error(`TSETMC ${resp.status}`);
             return await resp.json();
@@ -47,15 +48,38 @@ async function tsetmc(path: string): Promise<any> {
     throw lastErr || new Error('TSETMC unreachable');
 }
 
+const SEED: Record<string, any> = {
+    'فولاد': { lVal18AFC: 'فولاد', lVal30: 'فولاد مبارکه اصفهان', insCode: '46348559193224090' },
+};
+function symKey(q: string): string { return norm(q).replace(/[\s\u200c]/g, ''); }
+async function cachedSymbol(query: string): Promise<any | null> {
+    const q = symKey(query);
+    if (SEED[q]) return SEED[q];
+    try {
+        const raw = await ENV.DATABASE?.get(`bourse:sym:${q}`);
+        if (raw) return JSON.parse(raw);
+    } catch { /* cache miss */ }
+    return null;
+}
+async function cacheSymbol(sym: any): Promise<void> {
+    try {
+        if (sym?.insCode && sym?.lVal18AFC) {
+            await ENV.DATABASE?.put(`bourse:sym:${symKey(sym.lVal18AFC)}`, JSON.stringify(sym), { expirationTtl: 2592000 });
+        }
+    } catch { /* best effort */ }
+}
+
 async function findSymbol(query: string): Promise<any | null> {
+    const cached = await cachedSymbol(query);
+    if (cached) return cached;
     const q = norm(query);
     const data = await tsetmc(`/Instrument/GetInstrumentSearch/${encodeURIComponent(q)}`);
     const list: any[] = data?.instrumentSearch || [];
     if (!list.length) return null;
-    const exact = list.find(x => norm(x.lVal18AFC) === q);
-    if (exact) return exact;
-    const starts = list.find(x => norm(x.lVal18AFC).startsWith(q));
-    return starts || list[0];
+    const exact = list.find(x => symKey(x.lVal18AFC) === symKey(q));
+    const found = exact || list.find(x => symKey(x.lVal18AFC).startsWith(symKey(q))) || list[0];
+    if (found) await cacheSymbol(found);
+    return found;
 }
 
 function queueLines(best: any[]): string[] {
@@ -65,10 +89,14 @@ function queueLines(best: any[]): string[] {
 }
 
 async function exactSymbol(query: string): Promise<any | null> {
+    const cached = await cachedSymbol(query);
+    if (cached) return cached;
     const q = norm(query);
-    const data = await tsetmc(`/Instrument/GetInstrumentSearch/${encodeURIComponent(q)}`);
+    const data = await tsetmc(`/Instrument/GetInstrumentSearch/${encodeURIComponent(q)}`, 12000, 1);
     const list: any[] = data?.instrumentSearch || [];
-    return list.find(x => norm(x.lVal18AFC) === q) || null;
+    const found = list.find(x => symKey(x.lVal18AFC) === symKey(q)) || null;
+    if (found) await cacheSymbol(found);
+    return found;
 }
 
 async function quote(query: string, prefound?: any): Promise<string> {
@@ -145,7 +173,7 @@ export class BourseHandler implements MessageHandler {
             // Shorthand: گودی <نماد> / گودی قیمت <نماد> / قیمت <نماد> چنده / private bare <نماد>
             // Dynamic exact-match against TSETMC (all TSE + Fara Bourse symbols);
             // no exact match -> fall through to normal chat.
-            const reserved = ['شاخص','بورس','صف','اسکن','ارز','طلا','خبر','شعر','مدل‌ها','راهنما','سلام','قیمت','ریپو'];
+            const reserved = ['شاخص','بورس','صف','اسکن','ارز','طلا','خبر','شعر','مدل‌ها','راهنما','سلام','قیمت','ریپو','خوبی','چطوری','ممنون','مرسی','باشه','آره','نه','چیه','کیه','کجایی','بیا','بگو','ببین','جانم','داداش','رفیق'];
             let cand: string | null = null;
             const pm = text.match(/^(?:گودی\s+)?قیمت\s+(\S+)(?:\s+چنده)?[؟?]?$/) || text.match(/^قیمت\s+(\S+)\s+چنده[؟?]?$/);
             const gm = text.match(/^گودی\s+(\S+)$/);
@@ -153,9 +181,18 @@ export class BourseHandler implements MessageHandler {
             else if (gm) cand = gm[1];
             else if (message.chat?.type === 'private' && /^\S+$/.test(text) && text.length <= 14) cand = text;
             if (cand && !reserved.includes(cand) && /^[\u0600-\u06FF0-9]+$/.test(cand)) {
-                const sym = await exactSymbol(cand).catch(() => null);
+                const explicit = Boolean(pm || gm);
+                if (explicit) await sender.sendPlainText(`📈 دارم «${cand}» رو از بورس می‌گیرم…`).catch(() => undefined);
+                let sym: any = null;
+                try {
+                    sym = await exactSymbol(cand);
+                } catch {
+                    // TSETMC drops/slow-walks foreign IPs; never fall through to LLM
+                    // for an explicit «گودی <نماد>» — that produced chat answers.
+                    if (explicit) return sender.sendPlainText(`بورس الان جواب نداد (سرور TSETMC کنده)؛ چند ثانیه بعد دوباره بفرست: گودی ${cand}`);
+                    return null;
+                }
                 if (sym) {
-                    await sender.sendPlainText(`📈 دارم «${cand}» رو از بورس می‌گیرم…`).catch(() => undefined);
                     return sender.sendPlainText(await quote(cand, sym));
                 }
                 if (pm) return sender.sendPlainText(`نماد «${cand}» پیدا نشد. اسم دقیق نماد رو بفرست، مثلاً: گودی فولاد`);
