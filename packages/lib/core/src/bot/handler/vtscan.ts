@@ -15,9 +15,11 @@ function vtKey(): string | null {
     return null;
 }
 
-function statsText(title: string, s: any, name?: string): string {
+function statsText(title: string, s: any, name?: string, link?: string): string {
+    const mal = s?.malicious ?? 0; const sus = s?.suspicious ?? 0;
+    const verdict = mal > 0 ? '🔴 مخرب شناسایی شد' : sus > 0 ? '🟠 مشکوک' : '🟢 پاک به نظر می‌رسه';
     const lines = [
-        `🛡 نتیجه اسکن VirusTotal`,
+        `🛡 نتیجه اسکن VirusTotal — ${verdict}`,
         title,
         `مخرب: ${s?.malicious ?? '?'}`,
         `مشکوک: ${s?.suspicious ?? '?'}`,
@@ -25,6 +27,7 @@ function statsText(title: string, s: any, name?: string): string {
         `شناخته‌نشده: ${s?.undetected ?? '?'}`,
     ];
     if (name) lines.push(`نام فایل: ${name}`);
+    if (link) lines.push(link);
     return lines.join('\n');
 }
 
@@ -119,6 +122,37 @@ export async function scanTarget(target: string): Promise<string> {
     return `VirusTotal خطا داد (${res.status})؛ کلید یا سقف روزانه رو چک کن.`;
 }
 
+
+async function scanDocument(doc: Telegram.Document, message: Telegram.Message, token: string, sender: MessageSender): Promise<Response> {
+    const key = vtKey();
+    if (!key) return sender.sendPlainText('کلید VirusTotal تنظیم نشده؛ توی پنل مدیریت، env پلاگین vt یا scan رو با VT_KEY پر کن.');
+    if ((doc.file_size || 0) > MAX_BYTES) return sender.sendPlainText('این فایل بزرگ‌تر از ۲۰ مگابایته و بات تلگرام نمی‌تونه دانلودش کنه.');
+    try {
+        await sender.sendPlainText('🛡 دارم فایل رو با VirusTotal چک می‌کنم…').catch(() => undefined);
+        const buf = await downloadFile(token, doc.file_id);
+        if (buf.byteLength > MAX_BYTES) return sender.sendPlainText('این فایل بزرگ‌تر از ۲۰ مگابایته و قابل اسکن نیست.');
+        const hash = await sha256Hex(buf);
+        const res = await vtFetch(key, `/files/${hash}`);
+        if (res.status === 200) {
+            const attrs = res.json?.data?.attributes;
+            return sender.sendPlainText(statsText(doc.file_name || '', attrs?.last_analysis_stats, attrs?.meaningful_name, `https://www.virustotal.com/gui/file/${hash}`));
+        }
+        if (res.status === 404) {
+            await ENV.DATABASE.put(pendingKey(message.chat.id, message.from?.id || 0),
+                JSON.stringify({ file_id: doc.file_id, file_name: doc.file_name || 'file', hash }), { expirationTtl: 3600 });
+            const api = createTelegramBotAPI(token);
+            return api.sendMessage({
+                chat_id: message.chat.id,
+                text: 'این فایل برای VirusTotal ناشناخته‌ست. برای اسکن کامل باید آپلود بشه و فایل آپلودشده با کامیونیتی VirusTotal به اشتراک گذاشته می‌شه؛ فایل شخصی رو آپلود نکن.\nاگه موافقی دکمه زیر رو بزن یا /vtupload رو بفرست.',
+                reply_markup: { inline_keyboard: [[{ text: 'آپلود و اسکن کن', callback_data: 'vt:upload' }]] },
+            } as any);
+        }
+        return sender.sendPlainText(`VirusTotal خطا داد (${res.status})؛ کلید یا سقف روزانه رو چک کن.`);
+    } catch (e) {
+        return sender.sendPlainText(`خطا در اسکن فایل: ${(e as Error).message}`);
+    }
+}
+
 export class VtScanHandler implements MessageHandler {
     handle = async (message: Telegram.Message, context: WorkerContext): Promise<Response | null> => {
         const token = context.SHARE_CONTEXT.botToken;
@@ -143,50 +177,21 @@ export class VtScanHandler implements MessageHandler {
                 return sender.sendPlainText(`خطا در اسکن: ${(e as Error).message}`);
             }
         }
-        if (/^(?:گودی[\s‌]+اسکن|اسکن[\s‌]+کن)$/.test(text)) {
-            return sender.sendPlainText('چی رو اسکن کنم؟ مثلاً: گودی اسکن example.com\nدامنه، IP، لینک یا هش فایل می‌تونی بدی، یا خود فایل رو بفرست.');
+        const replyDoc = message.reply_to_message?.document;
+        const scanIntent = /^(?:گودی[\s‌]*)?اسکن(?:[\s‌]+کن)?$/.test(text) || /^اسکن[\s‌]+کن$/.test(text);
+        if (replyDoc && (scanIntent || text === '')) {
+            return scanDocument(replyDoc, message, token, sender);
         }
-
+        if (scanIntent) {
+            return sender.sendPlainText('چی رو اسکن کنم؟ مثلاً: گودی اسکن example.com\nدامنه، IP، لینک یا هش فایل می‌تونی بدی، یا روی فایل ریپلای کن و بگو «گودی اسکن»، یا خود فایل رو با کپشن «گودی اسکن» بفرست.');
+        }
+        // Mention-only / empty text (mention stripped by GroupMention): never reach LLM with empty content
+        if (!message.document && text === '' && !message.caption && !message.photo) {
+            return sender.sendPlainText('سلام! چی کار کنم؟ پیامت رو بنویس، یا روی یه فایل ریپلای کن و بگو «گودی اسکن».');
+        }
         const doc = message.document;
         if (!doc) return null;
-
-        const key = vtKey();
-        if (!key) {
-            return sender.sendPlainText('کلید VirusTotal تنظیم نشده؛ توی پنل مدیریت، env پلاگین vt یا scan رو با VT_KEY پر کن.');
-        }
-        if ((doc.file_size || 0) > MAX_BYTES) {
-            return sender.sendPlainText('این فایل بزرگ‌تر از ۲۰ مگابایته و بات تلگرام نمی‌تونه دانلودش کنه.');
-        }
-        try {
-            await sender.sendPlainText('🛡 دارم فایل رو با VirusTotal چک می‌کنم…').catch(() => undefined);
-            const buf = await downloadFile(token, doc.file_id);
-            if (buf.byteLength > MAX_BYTES) {
-                return sender.sendPlainText('این فایل بزرگ‌تر از ۲۰ مگابایته و قابل اسکن نیست.');
-            }
-            const hash = await sha256Hex(buf);
-            const res = await vtFetch(key, `/files/${hash}`);
-            if (res.status === 200) {
-                const attrs = res.json?.data?.attributes;
-                return sender.sendPlainText(statsText(doc.file_name || '', attrs?.last_analysis_stats, attrs?.meaningful_name));
-            }
-            if (res.status === 404) {
-                await ENV.DATABASE.put(
-                    pendingKey(message.chat.id, message.from?.id || 0),
-                    JSON.stringify({ file_id: doc.file_id, file_name: doc.file_name || 'file', hash }),
-                    { expirationTtl: 3600 },
-                );
-                const api = createTelegramBotAPI(token);
-                return api.sendMessage({
-                    chat_id: message.chat.id,
-                    text: 'این فایل برای VirusTotal ناشناخته‌ست. برای اسکن کامل باید آپلود بشه و فایل آپلودشده با کامیونیتی VirusTotal به اشتراک گذاشته می‌شه؛ فایل شخصی رو آپلود نکن.\nاگه موافقی دکمه زیر رو بزن یا /vtupload رو بفرست.',
-                    reply_markup: {
-                        inline_keyboard: [[{ text: 'آپلود و اسکن کن', callback_data: 'vt:upload' }]],
-                    },
-                } as any);
-            }
-            return sender.sendPlainText(`VirusTotal خطا داد (${res.status})؛ کلید یا سقف روزانه رو چک کن.`);
-        } catch (e) {
-            return sender.sendPlainText(`خطا در اسکن فایل: ${(e as Error).message}`);
-        }
+        // Group: only scan when caption wakes the bot (GroupMention already gated); private: auto-scan
+        return scanDocument(doc, message, token, sender);
     };
 }
