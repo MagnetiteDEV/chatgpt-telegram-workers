@@ -22,7 +22,67 @@ function num(v: any, digits = 0): string {
 function pct(cur: number, prev: number): string {
     if (!prev) return '?';
     const p = ((cur - prev) / prev) * 100;
-    return `${p >= 0 ? '+' : ''}${p.toFixed(2)}٪`;
+    return `${p >= 0 ? '+' : ''}${p.toFixed(2)}%`;
+}
+
+// Telegram HTML formatting: bold Persian labels + monospace (LTR-isolated)
+// numbers keep RTL rows from wrapping/jumbling on narrow screens.
+function esc(v: any): string {
+    return String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+function row(label: string, value: string): string {
+    return `<b>${label}:</b> ${value}`;
+}
+function code(v: any): string { return `<code>${esc(v)}</code>`; }
+function money(v: any): string { return `${code(num(v))} ریال`; }
+function priceRow(label: string, v: any, prev: any): string {
+    return row(label, `${money(v)} (${code(pct(Number(v), Number(prev)))})`);
+}
+function footer(source: string, note?: string): string {
+    return `——————\n<i>منبع: ${esc(source)}${note ? ` — ${esc(note)}` : ''}</i>`;
+}
+type QueueLevel = { rank: any; bidPrice: any; bidQty: any; bidOrders: any; askPrice: any; askQty: any; askOrders: any };
+function queueBlock(levels: QueueLevel[], heading = 'صف خرید/فروش'): string {
+    if (!levels.length) return '';
+    const parts = [`<b>📊 ${heading}</b>`];
+    for (const b of levels) {
+        parts.push(
+            `<b>سطح ${esc(b.rank)}</b>\n` +
+            `🟢 <b>خرید:</b> ${money(b.bidPrice)}\n` +
+            `حجم: ${code(num(b.bidQty))} سهم | سفارش: ${code(num(b.bidOrders))}\n` +
+            `🔴 <b>فروش:</b> ${money(b.askPrice)}\n` +
+            `حجم: ${code(num(b.askQty))} سهم | سفارش: ${code(num(b.askOrders))}`,
+        );
+    }
+    return parts.join('\n\n');
+}
+function quoteMessage(o: {
+    symbol: string; name: string; exchange?: string;
+    last: any; closing: any; prev: any; low: any; high: any;
+    volume: any; value: any; trades?: any; queue: QueueLevel[];
+    source: string; note?: string;
+}): string {
+    const sections = [
+        `📈 <b>${esc(norm(o.symbol))} — ${esc(norm(o.name))}</b>${o.exchange ? `\n${esc(o.exchange)}` : ''}`,
+        [
+            priceRow('آخرین قیمت', o.last, o.prev),
+            priceRow('قیمت پایانی', o.closing, o.prev),
+        ].join('\n'),
+        [
+            row('قیمت دیروز', money(o.prev)),
+            row('کمترین قیمت', money(o.low)),
+            row('بیشترین قیمت', money(o.high)),
+        ].join('\n'),
+        [
+            row('حجم معاملات', `${code(num(o.volume))} سهم`),
+            row('ارزش معاملات', money(o.value)),
+            ...(o.trades !== undefined ? [row('تعداد معاملات', code(num(o.trades)))] : []),
+        ].join('\n'),
+    ];
+    const q = queueBlock(o.queue.slice(0, 1));
+    if (q) sections.push(q);
+    sections.push(footer(o.source, o.note));
+    return sections.join('\n\n');
 }
 
 function heven(h: any): string {
@@ -127,11 +187,11 @@ async function mofidResolve(query: string, exactOnly: boolean): Promise<MSym | n
     return found;
 }
 
-function mofidQueueLines(d: any): string[] {
+function mofidQueueLevels(d: any): QueueLevel[] {
     const levels = d?.bidAskList || {};
     return Object.keys(levels).sort((a, b) => Number(a) - Number(b)).slice(0, 5).map(k => {
         const b = levels[k];
-        return `${b.rank}. خرید ${num(b.bidPrice)} (${num(b.bidQty)} سهم، ${num(b.bidNumberOfOrder)} سفارش) | فروش ${num(b.askPrice)} (${num(b.askQty)} سهم، ${num(b.askNumberOfOrder)} سفارش)`;
+        return { rank: b.rank, bidPrice: b.bidPrice, bidQty: b.bidQty, bidOrders: b.bidNumberOfOrder, askPrice: b.askPrice, askQty: b.askQty, askOrders: b.askNumberOfOrder };
     });
 }
 
@@ -142,25 +202,23 @@ async function mofidQuote(sym: MSym): Promise<string> {
     ]);
     const c = Array.isArray(rows) ? rows[0] : null;
     if (!c) throw new Error('Mofid empty quote');
-    const lines = [
-        `📈 ${norm(c.tickerFA || sym.symbol)} — ${norm(c.tickerNameFA || sym.name)}${sym.exchange ? ` (${sym.exchange})` : ''}`,
-        `آخرین قیمت: ${num(c.close)} ریال (${pct(c.close, c.previousClosing)})`,
-        `قیمت پایانی: ${num(c.closing)} ریال (${pct(c.closing, c.previousClosing)})`,
-        `دیروز: ${num(c.previousClosing)} | کمترین: ${num(c.low)} | بیشترین: ${num(c.high)}`,
-        `حجم معاملات: ${num(c.volume)} سهم`,
-        `ارزش معاملات: ${num(c.value)} ریال`,
-    ];
-    const q = mofidQueueLines(best);
-    if (q.length) lines.push('صف خرید/فروش:', q[0]);
-    lines.push('منبع: بورس‌ویو مفید (ممکنه بازار بسته باشه و داده آخرین معامله باشه)');
-    return lines.join('\n');
+    return quoteMessage({
+        symbol: c.tickerFA || sym.symbol, name: c.tickerNameFA || sym.name, exchange: sym.exchange,
+        last: c.close, closing: c.closing, prev: c.previousClosing, low: c.low, high: c.high,
+        volume: c.volume, value: c.value, queue: mofidQueueLevels(best),
+        source: 'بورس‌ویو مفید', note: 'ممکنه بازار بسته باشه و داده آخرین معامله باشه',
+    });
 }
 
 async function mofidQueue(sym: MSym): Promise<string> {
     const best = await mofid(`/stockBidAsk?symbol=${encodeURIComponent(sym.isin)}`);
-    const q = mofidQueueLines(best);
-    if (!q.length) return `صف «${norm(sym.symbol)}» الان داده‌ای نداره؛ شاید بازار بسته‌ست.`;
-    return [`📊 صف خرید/فروش ${norm(sym.symbol)} — ${norm(sym.name)}`, ...q, 'منبع: بورس‌ویو مفید'].join('\n');
+    const q = mofidQueueLevels(best);
+    if (!q.length) return `صف «${esc(norm(sym.symbol))}» الان داده‌ای نداره؛ شاید بازار بسته‌ست.`;
+    return [
+        `📊 <b>صف خرید/فروش ${esc(norm(sym.symbol))} — ${esc(norm(sym.name))}</b>`,
+        queueBlock(q, 'سطوح صف'),
+        footer('بورس‌ویو مفید'),
+    ].join('\n\n');
 }
 
 async function mofidIndex(): Promise<string> {
@@ -169,10 +227,13 @@ async function mofidIndex(): Promise<string> {
     if (!c) throw new Error('Mofid empty index');
     const change = Number(c.close) - Number(c.previousClosing);
     return [
-        '📊 شاخص کل بورس تهران',
-        `${num(c.close)} واحد (${change >= 0 ? '+' : ''}${num(change)}، ${pct(c.close, c.previousClosing)})`,
-        'منبع: بورس‌ویو مفید (ممکنه بازار بسته باشه)',
-    ].join('\n');
+        '📊 <b>شاخص کل بورس تهران</b>',
+        [
+            row('مقدار شاخص', `${code(num(c.close))} واحد`),
+            row('تغییر', `${code(`${change >= 0 ? '+' : ''}${num(change)}`)} واحد (${code(pct(c.close, c.previousClosing))})`),
+        ].join('\n'),
+        footer('بورس‌ویو مفید', 'ممکنه بازار بسته باشه'),
+    ].join('\n\n');
 }
 
 async function findSymbol(query: string): Promise<any | null> {
@@ -188,10 +249,11 @@ async function findSymbol(query: string): Promise<any | null> {
     return found;
 }
 
-function queueLines(best: any[]): string[] {
-    return (best || []).slice(0, 5).map(b =>
-        `${b.number}. خرید ${num(b.pMeDem)} (${num(b.qTitMeDem)} سهم، ${num(b.zOrdMeDem)} سفارش) | فروش ${num(b.pMeOf)} (${num(b.qTitMeOf)} سهم، ${num(b.zOrdMeOf)} سفارش)`,
-    );
+function queueLevels(best: any[]): QueueLevel[] {
+    return (best || []).slice(0, 5).map(b => ({
+        rank: b.number, bidPrice: b.pMeDem, bidQty: b.qTitMeDem, bidOrders: b.zOrdMeDem,
+        askPrice: b.pMeOf, askQty: b.qTitMeOf, askOrders: b.zOrdMeOf,
+    }));
 }
 
 async function exactSymbol(query: string): Promise<any | null> {
@@ -214,27 +276,20 @@ async function quote(query: string, prefound?: any): Promise<string> {
         if (msym) return await mofidQuote(msym);
     } catch { /* TSETMC fallback below */ }
     const sym = (prefound?.insCode ? prefound : null) || await findSymbol(query);
-    if (!sym) return `نماد «${query}» پیدا نشد. اسم دقیق نماد رو بفرست، مثلاً: گودی بورس فولاد`;
+    if (!sym) return `نماد «${esc(query)}» پیدا نشد. اسم دقیق نماد رو بفرست، مثلاً: گودی بورس فولاد`;
     const [info, best] = await Promise.all([
         tsetmc(`/ClosingPrice/GetClosingPriceInfo/${sym.insCode}`).catch(() => null),
         tsetmc(`/BestLimits/${sym.insCode}`).catch(() => null),
     ]);
     const c = info?.closingPriceInfo;
-    if (!c) return `داده‌ی «${norm(sym.lVal18AFC)}» از بورس گرفته نشد؛ کمی بعد دوباره بفرست.`;
-    const lines = [
-        `📈 ${norm(sym.lVal18AFC)} — ${norm(sym.lVal30)}`,
-        `آخرین قیمت: ${num(c.pDrCotVal)} ریال (${pct(c.pDrCotVal, c.priceYesterday)})`,
-        `قیمت پایانی: ${num(c.pClosing)} ریال (${pct(c.pClosing, c.priceYesterday)})`,
-        `دیروز: ${num(c.priceYesterday)} | کمترین: ${num(c.priceMin)} | بیشترین: ${num(c.priceMax)}`,
-        `حجم معاملات: ${num(c.qTotTran5J)} سهم`,
-        `ارزش معاملات: ${num(c.qTotCap)} ریال`,
-        `تعداد معاملات: ${num(c.zTotTran)}`,
-    ];
-    const q = queueLines(best?.bestLimits);
-    if (q.length) lines.push('صف خرید/فروش:', q[0]);
+    if (!c) return `داده‌ی «${esc(norm(sym.lVal18AFC))}» از بورس گرفته نشد؛ کمی بعد دوباره بفرست.`;
     const t = heven(c.hEven);
-    if (t) lines.push(`زمان داده: ${t} (ممکنه بازار بسته باشه و داده آخرین معامله باشه)`);
-    return lines.join('\n');
+    return quoteMessage({
+        symbol: sym.lVal18AFC, name: sym.lVal30,
+        last: c.pDrCotVal, closing: c.pClosing, prev: c.priceYesterday, low: c.priceMin, high: c.priceMax,
+        volume: c.qTotTran5J, value: c.qTotCap, trades: c.zTotTran, queue: queueLevels(best?.bestLimits),
+        source: 'TSETMC', note: t ? `زمان داده ${t}؛ ممکنه بازار بسته باشه و داده آخرین معامله باشه` : 'ممکنه بازار بسته باشه و داده آخرین معامله باشه',
+    });
 }
 
 async function queue(query: string): Promise<string> {
@@ -243,11 +298,15 @@ async function queue(query: string): Promise<string> {
         if (msym) return await mofidQueue(msym);
     } catch { /* TSETMC fallback below */ }
     const sym = await findSymbol(query);
-    if (!sym) return `نماد «${query}» پیدا نشد. مثلاً: گودی صف فولاد`;
+    if (!sym) return `نماد «${esc(query)}» پیدا نشد. مثلاً: گودی صف فولاد`;
     const best = await tsetmc(`/BestLimits/${sym.insCode}`).catch(() => null);
-    const q = queueLines(best?.bestLimits);
-    if (!q.length) return `صف «${norm(sym.lVal18AFC)}» الان داده‌ای نداره؛ شاید بازار بسته‌ست.`;
-    return [`📊 صف خرید/فروش ${norm(sym.lVal18AFC)} — ${norm(sym.lVal30)}`, ...q].join('\n');
+    const q = queueLevels(best?.bestLimits);
+    if (!q.length) return `صف «${esc(norm(sym.lVal18AFC))}» الان داده‌ای نداره؛ شاید بازار بسته‌ست.`;
+    return [
+        `📊 <b>صف خرید/فروش ${esc(norm(sym.lVal18AFC))} — ${esc(norm(sym.lVal30))}</b>`,
+        queueBlock(q, 'سطوح صف'),
+        footer('TSETMC'),
+    ].join('\n\n');
 }
 
 async function index(): Promise<string> {
@@ -257,16 +316,19 @@ async function index(): Promise<string> {
     const all = list.find(x => norm(x.lVal30) === 'شاخص کل');
     const equal = list.find(x => norm(x.lVal30) === 'شاخص کل (هم وزن)');
     if (!all) return 'شاخص کل از بورس گرفته نشد؛ کمی بعد دوباره بفرست.';
-    const lines = [
-        '📊 شاخص کل بورس تهران',
-        `${num(all.xDrNivJIdx004)} واحد (${all.indexChange >= 0 ? '+' : ''}${num(all.indexChange)}، ${all.xVarIdxJRfV >= 0 ? '+' : ''}${Number(all.xVarIdxJRfV).toFixed(2)}٪)`,
+    const t = heven(all.hEven);
+    const rows = [
+        row('مقدار شاخص', `${code(num(all.xDrNivJIdx004))} واحد`),
+        row('تغییر', `${code(`${all.indexChange >= 0 ? '+' : ''}${num(all.indexChange)}`)} واحد (${code(`${all.xVarIdxJRfV >= 0 ? '+' : ''}${Number(all.xVarIdxJRfV).toFixed(2)}%`)})`),
     ];
     if (equal) {
-        lines.push(`شاخص هم‌وزن: ${num(equal.xDrNivJIdx004)} واحد (${equal.xVarIdxJRfV >= 0 ? '+' : ''}${Number(equal.xVarIdxJRfV).toFixed(2)}٪)`);
+        rows.push(row('شاخص هم‌وزن', `${code(num(equal.xDrNivJIdx004))} واحد (${code(`${equal.xVarIdxJRfV >= 0 ? '+' : ''}${Number(equal.xVarIdxJRfV).toFixed(2)}%`)})`));
     }
-    const t = heven(all.hEven);
-    if (t) lines.push(`زمان داده: ${t} (ممکنه بازار بسته باشه)`);
-    return lines.join('\n');
+    return [
+        '📊 <b>شاخص کل بورس تهران</b>',
+        rows.join('\n'),
+        footer('TSETMC', t ? `زمان داده ${t}؛ ممکنه بازار بسته باشه` : 'ممکنه بازار بسته باشه'),
+    ].join('\n\n');
 }
 
 export class BourseHandler implements MessageHandler {
@@ -277,13 +339,13 @@ export class BourseHandler implements MessageHandler {
         try {
             if (/^(?:گودی\s+)?شاخص$/.test(text)) {
                 await sender.sendPlainText('📊 دارم شاخص رو از بورس می‌گیرم…').catch(() => undefined);
-                return sender.sendPlainText(await index());
+                return sender.sendRichText(await index(), 'HTML');
             }
             const m = text.match(/^(?:گودی\s+)?(بورس|صف)\s+(.+)$/);
             if (m) {
                 const symbol = m[2].trim();
                 await sender.sendPlainText(`📈 دارم «${symbol}» رو از بورس می‌گیرم…`).catch(() => undefined);
-                return sender.sendPlainText(m[1] === 'صف' ? await queue(symbol) : await quote(symbol));
+                return sender.sendRichText(m[1] === 'صف' ? await queue(symbol) : await quote(symbol), 'HTML');
             }
             if (/^(?:گودی\s+)?(?:بورس|صف)$/.test(text)) {
                 return sender.sendPlainText('کدوم نماد؟ مثلاً:\nگودی بورس فولاد\nگودی صف فولاد\nگودی شاخص');
@@ -315,7 +377,7 @@ export class BourseHandler implements MessageHandler {
                     return null;
                 }
                 if (sym) {
-                    return sender.sendPlainText(await quote(cand, sym));
+                    return sender.sendRichText(await quote(cand, sym), 'HTML');
                 }
                 if (pm) return sender.sendPlainText(`نماد «${cand}» پیدا نشد. اسم دقیق نماد رو بفرست، مثلاً: گودی فولاد`);
                 return null;
