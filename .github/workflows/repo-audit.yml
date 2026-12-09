@@ -1,0 +1,43 @@
+name: Repo Audit
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "GitHub repo to audit (owner/repo or URL)"
+        required: true
+      chat_id:
+        description: "Telegram chat id for the result"
+        required: false
+        default: "808577605"
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install uv
+        run: pip install uv
+      - name: Run repo-auditor
+        id: audit
+        run: |
+          set +e
+          uvx --from git+https://github.com/apolonsoft/repo-auditor repo-auditor "${{ inputs.repo }}" > audit.txt 2>&1
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          tail -c 3500 audit.txt > audit-tail.txt
+      - name: Send result to Telegram
+        if: always()
+        env:
+          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_ID: ${{ inputs.chat_id }}
+        run: |
+          if [ -z "$BOT_TOKEN" ]; then echo "TELEGRAM_BOT_TOKEN secret not set"; exit 0; fi
+          { echo "🛡 نتیجه اسکن ${{ inputs.repo }}"; cat audit-tail.txt; } > msg.txt
+          curl -s -X POST "https://api.telegram.org/bot$BOT_TOKEN/sendMessage" \
+            --data-urlencode "chat_id=$CHAT_ID" \
+            --data-urlencode "text@msg.txt" > /dev/null
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: audit-report
+          path: audit.txt
