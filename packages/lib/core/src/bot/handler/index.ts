@@ -5,6 +5,7 @@ import { configureTelegram, Update2MessageHandler } from '@chatgpt-telegram-work
 import { WorkerContext } from '../context';
 import { GroupMention } from './group';
 import { VtScanHandler } from './vtscan';
+import { BourseHandler } from './bourse';
 import {
     AccessFilter,
     CallbackQueryHandler,
@@ -39,6 +40,8 @@ const SHARE_HANDLER: UpdateHandler[] = [
         new SaveLastMessage(),
         // VirusTotal file scan (document / /vtupload)
         new VtScanHandler(),
+        // Tehran Stock Exchange (بورس/شاخص/صف)
+        new BourseHandler(),
         // 处理命令消息
         new CommandHandler(),
         // 与llm聊天
