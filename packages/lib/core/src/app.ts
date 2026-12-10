@@ -2,7 +2,7 @@ import type * as Telegram from 'telegram-bot-api-types';
 import { ENV } from '@chatgpt-telegram-workers/config';
 import { PAGE_HTML } from '@chatgpt-telegram-workers/web';
 import { createAdminMethods, requireAuth } from './admin';
-import { commandsBindScope, commandsDocument, configureTelegram, createTelegramBotAPI, handleUpdate } from './bot';
+import { commandsBindScope, commandsDocument, configureTelegram, createTelegramBotAPI, deliverDueReminders, handleUpdate } from './bot';
 import { createRpcHandler, type RpcMethods } from './rpc';
 
 const DOCS_URL = 'https://github.com/TBXark/ChatGPT-Telegram-Workers/tree/master/doc';
@@ -28,6 +28,8 @@ export interface AppOptions {
 /** fetch 兼容的应用对象:可直接作为 Workers 默认导出,也可交给 node-server 的 serve。 */
 export interface App {
     fetch(request: Request, env?: unknown): Promise<Response>;
+    /** Cloudflare Cron Trigger entry: delivers due reminders (every minute). */
+    scheduled(controller: unknown, env?: unknown, ctx?: unknown): Promise<void>;
 }
 
 function errorToString(e: Error | any): string {
@@ -218,6 +220,10 @@ export function createApp(options: AppOptions = {}): App {
     }
 
     return {
+        async scheduled(_controller: unknown, env?: unknown): Promise<void> {
+            await setup(env);
+            await deliverDueReminders();
+        },
         async fetch(request: Request, env?: unknown): Promise<Response> {
             await setup(env);
             const { pathname } = new URL(request.url);

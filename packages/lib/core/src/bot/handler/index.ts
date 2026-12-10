@@ -8,6 +8,10 @@ import { VtScanHandler } from './vtscan';
 import { BourseHandler } from './bourse';
 import { RepoAuditHandler } from './repoaudit';
 import { TwitterHandler } from './twitter';
+import { ReminderHandler } from './reminder';
+import { FeaturesHandler } from './features';
+import { WeatherHandler } from './weather';
+import { handleInlineQuery } from './inline';
 import { MemoryCaptureHandler, MemoryCommandHandler } from './memory';
 import {
     AccessFilter,
@@ -53,6 +57,12 @@ const SHARE_HANDLER: UpdateHandler[] = [
         new BourseHandler(),
         // Tweet reader (گودی توییت <username> / tweet link)
         new TwitterHandler(),
+        // Natural reminders (گودی یادم بنداز فردا ساعت ۹ …)
+        new ReminderHandler(),
+        // Poll/quiz, reply translate, link summary
+        new FeaturesHandler(),
+        // Complete weather (هوای <شهر>) — before intent routing to /weather
+        new WeatherHandler(),
         // 处理命令消息
         new CommandHandler(),
         // 与llm聊天
@@ -68,6 +78,11 @@ export async function handleUpdate(token: string, update: Telegram.Update): Prom
         defaultParseMode: ENV.CONFIG.settings.defaultParseMode,
         renderMessage: ENV.CUSTOM_MESSAGE_RENDER,
     });
+    // Inline queries have no chat: handle before WorkerContext/AccessFilter.
+    if (update.inline_query) {
+        if (!ENV.DATABASE) return new Response('DATABASE Not Set', { status: 200 });
+        return handleInlineQuery(token, update.inline_query);
+    }
     const context = WorkerContext.from(token, update);
 
     for (const handler of SHARE_HANDLER) {

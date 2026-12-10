@@ -4,6 +4,7 @@ export * from './chat';
 export * from './command';
 export * from './context';
 export { handleUpdate } from './handler';
+export { deliverDueReminders } from './handler/reminder';
 export type { MessageHandler, UpdateHandler } from './handler/types';
 // 透出传输框架中对宿主管用的符号(telegram 包本身零 workspace 依赖)
 export {

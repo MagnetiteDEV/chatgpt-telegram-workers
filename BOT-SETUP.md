@@ -49,3 +49,12 @@ Known limits:
 - Note: OpenRouter stealth/tinsel-alpha errors inside the bot
   ("Provider returned error") despite working via direct API; Coarena/Luna is
   the working default.
+- Natural features (2026-12-11): reminders («گودی یادم بنداز فردا ساعت ۹ …»,
+  «گودی یادآورها», «گودی یادآور رو لغو کن [شماره]»; Europe/Rome default, KV
+  `reminder:*`, Cron Trigger `* * * * *` -> scheduled()), group poll/quiz
+  («گودی نظرسنجی سؤال؟ الف، ب» / «گودی کوییز سؤال؟ الف، *ب»), reply translate
+  («گودی ترجمه [انگلیسی/آلمانی/…]», default Persian), link summary
+  («گودی خلاصه کن <link>» or reply to a link; SSRF-guarded fetch), complete
+  weather («هوای <شهر>» Persian city names, Open-Meteo + air quality,
+  MET Norway fallback; /weather and /meteo plugins unchanged), and inline
+  mode (@Gooudibot ارز/طلا/کریپتو/هوا <شهر> — needs BotFather /setinline).

@@ -33,4 +33,7 @@
     // validation. Cloudflare Workers Builds replaces it via the DEPLOY_KV_NAMESPACE_ID
     // build variable; CLI deploys replace it with a real id here.
     "kv_namespaces": [{ "binding": "DATABASE", "id": "f0859b19d2964d6a85f9f0afe694a885" }],
+
+    // Reminder delivery: scheduled() runs every minute and sends due reminders.
+    "triggers": { "crons": ["* * * * *"] },
 }

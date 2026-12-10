@@ -36,6 +36,12 @@ export interface KVNamespaceBinding {
     get: (key: string) => Promise<string | any>;
     put: (key: string, value: string, info?: { expirationTtl?: number; expiration?: number }) => Promise<void>;
     delete: (key: string) => Promise<void>;
+    /** Cloudflare KV list (reminders scan); optional on non-Workers hosts. */
+    list?: (options?: { prefix?: string; cursor?: string; limit?: number }) => Promise<{
+        keys: { name: string }[];
+        list_complete: boolean;
+        cursor?: string;
+    }>;
 }
 
 /** API 访问守卫绑定(限流/鉴权等前置 fetch) */
