@@ -114,7 +114,7 @@ export async function requestCompletionsFromLLM(
     const trackingStream: StreamHandler | null = onStream
         ? async (chunk: string) => { streamed = true; await onStream(chunk); }
         : null;
-    const memoryMsg: Message[] = memoryContext ? [{ role: 'system', content: `Long-term memory of this chat (use naturally, do not quote verbatim):\n${memoryContext}` }] : [];
+    const memoryMsg: Message[] = memoryContext ? [{ role: 'system', content: `Long-term memory of this chat (use naturally; entries explicitly marked verbatim may be quoted exactly when relevant):\n${memoryContext}` }] : [];
     try {
         text = await agent.chat([...memoryMsg, ...history, message], trackingStream);
         if (!text.trim()) throw new Error('Empty response');

@@ -11,11 +11,16 @@ import { isGroupChat } from '../auth';
  * متن فقط به صورت AES-GCM در KV ذخیره می‌شود؛ کلید با HKDF از
  * TELEGRAM_TOKEN مشتق می‌شود (سکرت جدید لازم نیست). توجه: اگر توکن
  * بات عوض شود، حافظه‌ی قبلی قابل خواندن نیست.
- * فقط واقعیت‌های خلاصه‌شده نگه داشته می‌شود، نه متن کامل پیام‌ها.
+ * واقعیت‌ها خلاصه‌شده نگه داشته می‌شوند؛ پیام‌هایی که با دستور
+ * «گودی یادت بمونه» صریحاً خواسته شوند، عین متن و جدا از خلاصه
+ * (تا خلاصه‌سازی پاکشان نکند) در همان حافظه‌ی رمزنگاری‌شده می‌مانند.
  */
 
 const MAX_MEMORY_CHARS = 4000;
 const SUMMARIZE_EVERY = 12;
+const MAX_VERBATIM_ENTRIES = 30;
+const MAX_VERBATIM_CHARS = 1000;
+const MAX_VERBATIM_TOTAL_CHARS = 8000;
 
 function b64encode(bytes: Uint8Array): string {
     let s = '';
@@ -75,8 +80,40 @@ export async function decryptText(chatId: number, stored: string): Promise<strin
 
 const memoryKey = (chatId: number) => `memory:${chatId}`;
 const bufferKey = (chatId: number) => `membuf:${chatId}`;
+const verbatimKey = (chatId: number) => `memverbatim:${chatId}`;
 
-export async function loadMemory(chatId: number): Promise<string> {
+export interface VerbatimEntry {
+    /** message_id پیام اصلی (برای جلوگیری از ذخیره‌ی تکراری) */
+    mid?: number;
+    sender: string;
+    senderId?: number;
+    text: string;
+    /** نام کسی که دستور «یادت بمونه» را داده */
+    by?: string;
+    at: number;
+}
+
+async function loadVerbatim(chatId: number): Promise<VerbatimEntry[]> {
+    try {
+        const stored = await ENV.DATABASE.get(verbatimKey(chatId));
+        if (!stored) return [];
+        const parsed = JSON.parse(await decryptText(chatId, stored)) as VerbatimEntry[];
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+}
+
+function formatVerbatim(entries: VerbatimEntry[]): string {
+    if (!entries.length) return '';
+    const lines = entries.map(e => {
+        const who = e.senderId ? `${e.sender} (id:${e.senderId})` : e.sender;
+        return `- ${who}: «${e.text}»`;
+    });
+    return `پیام‌های حفظ‌شده‌ی عین متن (verbatim؛ هر وقت لازم شد دقیقاً همین‌ها را به یاد بیاور):\n${lines.join('\n')}`;
+}
+
+async function loadSummary(chatId: number): Promise<string> {
     try {
         const stored = await ENV.DATABASE.get(memoryKey(chatId));
         if (!stored) return '';
@@ -84,6 +121,12 @@ export async function loadMemory(chatId: number): Promise<string> {
     } catch {
         return '';
     }
+}
+
+export async function loadMemory(chatId: number): Promise<string> {
+    const summary = await loadSummary(chatId);
+    const verbatim = formatVerbatim(await loadVerbatim(chatId));
+    return [summary, verbatim].filter(Boolean).join('\n\n');
 }
 
 interface BufferState {
@@ -104,7 +147,7 @@ async function loadBuffer(chatId: number): Promise<BufferState> {
 async function summarize(chatId: number, buffer: BufferState): Promise<void> {
     const agent = loadChatLLM(ENV.CONFIG);
     if (!agent) return;
-    const existing = await loadMemory(chatId);
+    const existing = await loadSummary(chatId);
     const prompt = [
         'You maintain a compact long-term memory for a Telegram chat bot.',
         'Merge the existing memory with new chat lines into durable facts only:',
@@ -131,7 +174,7 @@ async function summarize(chatId: number, buffer: BufferState): Promise<void> {
 export async function captureForMemory(message: Telegram.Message): Promise<void> {
     const text = (message.text || message.caption || '').trim();
     if (!text || text.startsWith('/')) return;
-    if (/^(?:گودی[\s‌]*)?(?:حافظه|فراموش کن)$/.test(text)) return;
+    if (/^(?:گودی[\s‌]*)?(?:حافظه|فراموش کن|یادت[\s‌]*بمونه)(?:[\s‌:،].*)?$/s.test(text)) return;
     const chatId = message.chat.id;
     const name = message.from?.first_name || 'کاربر';
     const buffer = await loadBuffer(chatId);
@@ -158,11 +201,92 @@ export class MemoryCaptureHandler implements MessageHandler {
     };
 }
 
-/** دستورهای «گودی حافظه» و «گودی فراموش کن» (خصوصی بدون گودی هم) */
+function displayName(user?: Telegram.User): string {
+    if (!user) return 'کاربر';
+    const name = [user.first_name, user.last_name].filter(Boolean).join(' ').trim();
+    return name || (user.username ? `@${user.username}` : 'کاربر');
+}
+
+/**
+ * «گودی یادت بمونه» برای همه‌ی اعضا (گروه و خصوصی؛ خصوصی بدون گودی هم):
+ * روی پیام ریپلای شود، عین همان پیام با فرستنده‌اش حفظ می‌شود؛
+ * وگرنه متن بعد از دستور. دیدن/پاک‌کردن حافظه همچنان فقط ادمین.
+ */
+async function handleRemember(
+    message: Telegram.Message,
+    context: WorkerContext,
+    rest: string,
+): Promise<Response> {
+    const sender = MessageSender.fromMessage(context.SHARE_CONTEXT.botToken, message);
+    const chatId = message.chat.id;
+    const reply = message.reply_to_message;
+    let entry: VerbatimEntry | null = null;
+    if (reply) {
+        const replyText = (reply.text || reply.caption || '').trim();
+        const fallback = reply.document?.file_name
+            ? `[فایل: ${reply.document.file_name}]`
+            : reply.photo
+              ? '[عکس]'
+              : reply.sticker
+                ? `[استیکر${reply.sticker.emoji ? ` ${reply.sticker.emoji}` : ''}]`
+                : '';
+        const body = replyText || fallback;
+        if (body) {
+            entry = {
+                mid: reply.message_id,
+                sender: displayName(reply.from),
+                senderId: reply.from?.id,
+                text: body.slice(0, MAX_VERBATIM_CHARS),
+                by: displayName(message.from),
+                at: Date.now(),
+            };
+        }
+    } else if (rest) {
+        entry = {
+            sender: displayName(message.from),
+            senderId: message.from?.id,
+            text: rest.slice(0, MAX_VERBATIM_CHARS),
+            by: displayName(message.from),
+            at: Date.now(),
+        };
+    }
+    if (!entry) {
+        return sender.sendPlainText(
+            'چی رو یادم بمونه؟ 😂 روی همون پیام ریپلای کن و بگو «گودی یادت بمونه»، یا بنویس «گودی یادت بمونه: ...»',
+        );
+    }
+    const entries = await loadVerbatim(chatId);
+    const duplicate = entries.some(
+        e =>
+            (entry!.mid !== undefined && e.mid === entry!.mid) ||
+            (e.senderId === entry!.senderId && e.text === entry!.text),
+    );
+    if (duplicate) {
+        return sender.sendPlainText('اینو قبلاً حفظ کردم، خیالت راحت 😎');
+    }
+    entries.push(entry);
+    // سقف تعداد و حجم: قدیمی‌ترین‌ها حذف می‌شوند
+    while (
+        entries.length > MAX_VERBATIM_ENTRIES ||
+        entries.reduce((sum, e) => sum + e.text.length, 0) > MAX_VERBATIM_TOTAL_CHARS
+    ) {
+        entries.shift();
+    }
+    await ENV.DATABASE.put(verbatimKey(chatId), await encryptText(chatId, JSON.stringify(entries)));
+    return sender.sendPlainText(`حفظ شد، توی مغزم حکش کردم 🧠✍️\n${entry.sender}: «${entry.text}»`);
+}
+
+/** دستورهای حافظه: «یادت بمونه» برای همه؛ «حافظه»/«فراموش کن» فقط ادمین */
 export class MemoryCommandHandler implements MessageHandler {
     handle = async (message: Telegram.Message, context: WorkerContext): Promise<Response | null> => {
         const text = (message.text || '').trim();
         const group = isGroupChat(message.chat.type);
+        const rememberMatch = group
+            ? text.match(/^گودی[\s‌]+یادت[\s‌]*بمونه(?:[\s‌:،]+([\s\S]+))?$/)
+            : text.match(/^(?:گودی[\s‌]+)?یادت[\s‌]*بمونه(?:[\s‌:،]+([\s\S]+))?$/);
+        if (rememberMatch) {
+            return handleRemember(message, context, (rememberMatch[1] || '').trim());
+        }
         const show = group ? /^گودی[\s‌]+حافظه$/.test(text) : /^(?:گودی[\s‌]+)?حافظه$/.test(text);
         const forget = group
             ? /^گودی[\s‌]+فراموش کن$/.test(text)
@@ -178,6 +302,7 @@ export class MemoryCommandHandler implements MessageHandler {
         if (forget) {
             await ENV.DATABASE.delete(memoryKey(chatId));
             await ENV.DATABASE.delete(bufferKey(chatId));
+            await ENV.DATABASE.delete(verbatimKey(chatId));
             return sender.sendPlainText('حافظه‌ی این چت پاک شد 🧹');
         }
         const memory = await loadMemory(chatId);
