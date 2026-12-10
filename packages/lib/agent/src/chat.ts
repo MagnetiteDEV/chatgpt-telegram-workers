@@ -46,6 +46,10 @@ async function loadHistory(key: string, config: AppConfig): Promise<Message[]> {
     const { autoTrimHistory, maxHistoryLength, maxTokenLength, historyImagePlaceholder } = config.settings;
     // پاک‌سازی تاریخچه‌های قدیمی که ممکن است URL عکس حاوی توکن بات داشته باشند
     history = history.map(m => stripImages(m, historyImagePlaceholder || '[image]'));
+    // حذف پسوند فنی قدیمی فال‌بک از تاریخچه تا مدل تقلیدش نکند
+    history = history.map(m => typeof m.content === 'string'
+        ? { ...m, content: m.content.replace(/\n*\(answered by [^)]* as fallback\)\s*$/, '') }
+        : m);
     if (autoTrimHistory && maxHistoryLength > 0) {
         history = trimHistory(history, maxHistoryLength, maxTokenLength);
     }
@@ -129,7 +133,7 @@ export async function requestCompletionsFromLLM(
             if (Date.now() > deadline) break;
             try {
                 text = await fb.chat([...memoryMsg, ...history, message], trackingStream);
-                if (text.trim()) { text += `\n\n(answered by ${fb.name} as fallback)`; lastError = null; break; }
+                if (text.trim()) { lastError = null; break; }
             } catch (err) { lastError = err; if (streamed) break; }
         }
         if (lastError) throw lastError;
