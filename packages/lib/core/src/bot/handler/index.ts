@@ -7,6 +7,7 @@ import { GroupMention } from './group';
 import { VtScanHandler } from './vtscan';
 import { BourseHandler } from './bourse';
 import { RepoAuditHandler } from './repoaudit';
+import { TwitterHandler } from './twitter';
 import { MemoryCaptureHandler, MemoryCommandHandler } from './memory';
 import {
     AccessFilter,
@@ -50,6 +51,8 @@ const SHARE_HANDLER: UpdateHandler[] = [
         new RepoAuditHandler(),
         // Tehran Stock Exchange (بورس/شاخص/صف)
         new BourseHandler(),
+        // Tweet reader (گودی توییت <username> / tweet link)
+        new TwitterHandler(),
         // 处理命令消息
         new CommandHandler(),
         // 与llm聊天
