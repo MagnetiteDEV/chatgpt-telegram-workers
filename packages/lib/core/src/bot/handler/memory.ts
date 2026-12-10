@@ -169,6 +169,11 @@ export class MemoryCommandHandler implements MessageHandler {
             : /^(?:گودی[\s‌]+)?فراموش کن$/.test(text);
         if (!show && !forget) return null;
         const sender = MessageSender.fromMessage(context.SHARE_CONTEXT.botToken, message);
+        // فقط ادمین (ADMIN_ID) می‌تواند حافظه را ببیند یا پاک کند
+        const adminId = ENV.ADMIN_ID || '808577605';
+        if (`${message.from?.id}` !== adminId) {
+            return sender.sendPlainText('نه داداش 😂 حافظه‌ی من فقط دست ادمینه، تو برو پی کارت.');
+        }
         const chatId = message.chat.id;
         if (forget) {
             await ENV.DATABASE.delete(memoryKey(chatId));
