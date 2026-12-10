@@ -87,6 +87,7 @@ export async function requestCompletionsFromLLM(
     agent: ChatAgent,
     modifier: HistoryModifier | null,
     onStream: StreamHandler | null,
+    memoryContext?: string,
 ): Promise<string> {
     if (!historyKey) {
         throw new Error('History key not found');
@@ -109,8 +110,9 @@ export async function requestCompletionsFromLLM(
     const trackingStream: StreamHandler | null = onStream
         ? async (chunk: string) => { streamed = true; await onStream(chunk); }
         : null;
+    const memoryMsg: Message[] = memoryContext ? [{ role: 'system', content: `Long-term memory of this chat (use naturally, do not quote verbatim):\n${memoryContext}` }] : [];
     try {
-        text = await agent.chat([...history, message], trackingStream);
+        text = await agent.chat([...memoryMsg, ...history, message], trackingStream);
         if (!text.trim()) throw new Error('Empty response');
     } catch (e) {
         if (streamed) throw e;
@@ -126,7 +128,7 @@ export async function requestCompletionsFromLLM(
         for (const fb of fallbacks) {
             if (Date.now() > deadline) break;
             try {
-                text = await fb.chat([...history, message], trackingStream);
+                text = await fb.chat([...memoryMsg, ...history, message], trackingStream);
                 if (text.trim()) { text += `\n\n(answered by ${fb.name} as fallback)`; lastError = null; break; }
             } catch (err) { lastError = err; if (streamed) break; }
         }

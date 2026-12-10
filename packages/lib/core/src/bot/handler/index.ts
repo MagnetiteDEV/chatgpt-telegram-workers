@@ -7,6 +7,7 @@ import { GroupMention } from './group';
 import { VtScanHandler } from './vtscan';
 import { BourseHandler } from './bourse';
 import { RepoAuditHandler } from './repoaudit';
+import { MemoryCaptureHandler, MemoryCommandHandler } from './memory';
 import {
     AccessFilter,
     CallbackQueryHandler,
@@ -33,12 +34,16 @@ const SHARE_HANDLER: UpdateHandler[] = [
     new Update2MessageHandler([
         // 过滤不支持的消息(抛出异常结束消息处理)
         new MessageFilter(),
+        // حافظه: پیام‌های گروه بدون منشن هم یاد گرفته می‌شوند
+        new MemoryCaptureHandler(),
         // 处理群消息，判断是否需要响应此条消息
         new GroupMention(),
         // 忽略旧消息
         new OldMessageFilter(),
         // DEBUG: 保存最后一条消息,按照需求自行调整此中间件位置
         new SaveLastMessage(),
+        // دستورهای حافظه (گودی حافظه / گودی فراموش کن)
+        new MemoryCommandHandler(),
         // VirusTotal file scan (document / /vtupload)
         new VtScanHandler(),
         // Repo audit (گودی ریپو owner/repo)

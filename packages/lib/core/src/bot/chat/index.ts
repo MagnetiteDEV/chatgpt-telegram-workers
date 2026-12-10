@@ -4,6 +4,7 @@ import type { WorkerContext } from '../context';
 import { loadChatLLM, requestCompletionsFromLLM } from '@chatgpt-telegram-workers/agent';
 import { ENV } from '@chatgpt-telegram-workers/config';
 import { createTelegramBotAPI, MessageSender } from '@chatgpt-telegram-workers/telegram';
+import { loadMemory } from '../handler/memory';
 
 export async function chatWithMessage(
     message: Telegram.Message,
@@ -75,6 +76,7 @@ export async function chatWithMessage(
             agent,
             modifier,
             onStream,
+            await loadMemory(message.chat.id).catch(() => ''),
         );
         if (nextEnableTime !== null && nextEnableTime > Date.now()) {
             await new Promise(resolve => setTimeout(resolve, (nextEnableTime ?? 0) - Date.now()));
