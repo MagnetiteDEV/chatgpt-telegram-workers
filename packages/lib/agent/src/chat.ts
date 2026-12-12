@@ -4,6 +4,36 @@ import type { ChatAgent, HistoryModifier, StreamHandler } from './types';
 import { buildChatAgents } from './agent';
 import { ENV } from '@chatgpt-telegram-workers/config';
 
+const HTML_TAG = /<\/?(?:html|head|body|div|span|p|a|b|strong|i|em|u|s|code|pre|blockquote|ul|ol|li|h[1-6]|table|thead|tbody|tr|td|th|hr|img|font|small|sub|sup)(?:\s[^>]*)?\/?>/gi;
+const BLOCK_TAG = /<\/?(?:div|p|li|h[1-6]|tr|blockquote|pre|ul|ol|table)(?:\s[^>]*)?\/?>/gi;
+
+/**
+ * پاک‌سازی خروجی مدل: بعضی پرووایدرها پاسخ خالی/HTML برمی‌گردانند
+ * (صدها «<br>» لفظی). تگ‌ها حذف، <br> به خط جدید، و خط‌های خالی
+ * اضافی جمع می‌شوند. خروجیِ صرفاً تگ/فاصله بعد از این تابع خالی است.
+ */
+export function sanitizeLLMText(raw: string): string {
+    if (!raw) return '';
+    let text = raw
+        .replace(/&lt;br\s*\/?&gt;/gi, '\n')
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<hr\s*\/?>/gi, '\n')
+        .replace(BLOCK_TAG, '\n')
+        .replace(HTML_TAG, '')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;|&apos;/gi, "'");
+    text = text
+        .split('\n')
+        .map(line => line.replace(/[ \t]+$/g, ''))
+        .join('\n')
+        .replace(/\n{3,}/g, '\n\n');
+    return text.trim();
+}
+
 function textOf(message: Message): string {
     if (typeof message.content === 'string') {
         return message.content;
@@ -50,6 +80,12 @@ async function loadHistory(key: string, config: AppConfig): Promise<Message[]> {
     history = history.map(m => typeof m.content === 'string'
         ? { ...m, content: m.content.replace(/\n*\(answered by [^)]* as fallback\)\s*$/, '') }
         : m);
+    // پاک‌سازی پاسخ‌های اسپمی قدیمی (مثل صدها <br>) از تاریخچه؛ خالی‌ها حذف می‌شوند
+    history = history
+        .map(m => (m.role === 'assistant' && typeof m.content === 'string'
+            ? { ...m, content: sanitizeLLMText(m.content) }
+            : m))
+        .filter(m => !(m.role === 'assistant' && typeof m.content === 'string' && !m.content.trim()));
     if (autoTrimHistory && maxHistoryLength > 0) {
         history = trimHistory(history, maxHistoryLength, maxTokenLength);
     }
@@ -112,11 +148,18 @@ export async function requestCompletionsFromLLM(
     let text = '';
     let streamed = false;
     const trackingStream: StreamHandler | null = onStream
-        ? async (chunk: string) => { streamed = true; await onStream(chunk); }
+        ? async (chunk: string) => {
+            // chunk متن تجمعی + «\n...» است؛ اسپم تگ/خط خالی نباید به کاربر برسد
+            // و نباید «استریم‌شده» حساب شود، وگرنه فال‌بک قفل می‌شود
+            const clean = sanitizeLLMText(chunk.replace(/\n\.\.\.$/, ''));
+            if (!clean) return;
+            streamed = true;
+            await onStream(`${clean}\n...`);
+        }
         : null;
     const memoryMsg: Message[] = memoryContext ? [{ role: 'system', content: `Long-term memory of this chat (use naturally; entries explicitly marked verbatim may be quoted exactly when relevant):\n${memoryContext}` }] : [];
     try {
-        text = await agent.chat([...memoryMsg, ...history, message], trackingStream);
+        text = sanitizeLLMText(await agent.chat([...memoryMsg, ...history, message], trackingStream));
         if (!text.trim()) throw new Error('Empty response');
         // متنِ صرفاً خطا (مثل maintenance) پاسخ موفق نیست؛ فال‌بک باید فعال شود
         if (/^\s*Error:\s/.test(text)) throw new Error(text.trim().replace(/^Error:\s*/, ''));
@@ -134,7 +177,7 @@ export async function requestCompletionsFromLLM(
         for (const fb of fallbacks) {
             if (Date.now() > deadline) break;
             try {
-                text = await fb.chat([...memoryMsg, ...history, message], trackingStream);
+                text = sanitizeLLMText(await fb.chat([...memoryMsg, ...history, message], trackingStream));
                 if (text.trim() && !/^\s*Error:\s/.test(text)) { lastError = null; break; }
                 if (text.trim()) lastError = new Error(text.trim().replace(/^Error:\s*/, ''));
             } catch (err) { lastError = err; if (streamed) break; }
