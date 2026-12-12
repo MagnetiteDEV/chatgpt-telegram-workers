@@ -28,6 +28,11 @@ export async function consumeTextStream(
             await onStream(`${text}\n...`);
         }
     } catch (e) {
+        // اگر هنوز هیچ متنی نیامده، خطا را پرتاب کن تا فال‌بک پرووایدر فعال شود؛
+        // برگرداندن «Error: ...» به‌عنوان متن، پاسخ موفق حساب می‌شد و فال‌بک هرگز اجرا نمی‌شد
+        if (!text.trim()) {
+            throw e;
+        }
         // 超时/主动中断不是内容错误,不要写入历史
         if ((e as Error)?.name !== 'AbortError') {
             text += `\nError: ${(e as Error).message}`;

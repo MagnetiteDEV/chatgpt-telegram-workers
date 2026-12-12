@@ -118,10 +118,12 @@ export async function requestCompletionsFromLLM(
     try {
         text = await agent.chat([...memoryMsg, ...history, message], trackingStream);
         if (!text.trim()) throw new Error('Empty response');
+        // متنِ صرفاً خطا (مثل maintenance) پاسخ موفق نیست؛ فال‌بک باید فعال شود
+        if (/^\s*Error:\s/.test(text)) throw new Error(text.trim().replace(/^Error:\s*/, ''));
     } catch (e) {
         if (streamed) throw e;
         // ترتیب بر اساس اندازه‌گیری زنده 2026-12-08: Luna اول (پیش‌فرض کاربر)، بعد سریع‌ترین‌ها؛ Z.AI اشباع و OpenRouter کند آخرند
-        const order = ['coarena', 'nim', 'gemini', 'zai', 'openrouter', 'workers-ai'];
+        const order = ['chat-7a01xh', 'chat-1ecb0x', 'nim', 'gemini', 'zai', 'openrouter', 'workers-ai', 'coarena'];
         const seen = new Set<string>([agent.name]);
         const fbTimeout = Math.min(config.settings.chatCompleteApiTimeout > 0 ? config.settings.chatCompleteApiTimeout : 25, 25);
         const fallbacks = buildChatAgents({ ...config, settings: { ...config.settings, chatCompleteApiTimeout: fbTimeout } })
@@ -133,7 +135,8 @@ export async function requestCompletionsFromLLM(
             if (Date.now() > deadline) break;
             try {
                 text = await fb.chat([...memoryMsg, ...history, message], trackingStream);
-                if (text.trim()) { lastError = null; break; }
+                if (text.trim() && !/^\s*Error:\s/.test(text)) { lastError = null; break; }
+                if (text.trim()) lastError = new Error(text.trim().replace(/^Error:\s*/, ''));
             } catch (err) { lastError = err; if (streamed) break; }
         }
         if (lastError) throw lastError;
